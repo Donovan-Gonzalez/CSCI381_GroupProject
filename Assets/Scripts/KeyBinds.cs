@@ -60,14 +60,85 @@ public static class KeyBinds
         return Finish(action);
     }
 
-    // all bindings added -> apply saved keys, add it to the menu, switch it on
+    // Saved keys can't be loaded here: leases run in static fields, which Unity treats like a
+    // MonoBehaviour constructor, and PlayerPrefs isn't allowed there. So they wait in this list
+    // and LoadPending() loads them later (SetState calls it, from Awake / screen changes).
+    static readonly List<InputAction> pending = new List<InputAction>();
+
+    // all bindings added -> queue its saved keys, add it to the menu, switch it on
     static InputAction Finish(InputAction action)
     {
-        Load(action);
+        pending.Add(action);
         leased.Add(action);
         BuildRows();
-        action.Enable();
+        ApplyState(action);
         return action;
+    }
+
+    // ===================================================================== key states
+    // A key state is a named group of actions that are on together, e.g. "Gameplay" or "Menu".
+    // Create one like an action, then put actions in it with .In(...):
+    //
+    //     public static readonly KeyBinds.KeyState MenuKeys = KeyBinds.CreateState("Menu");
+    //     public static readonly InputAction Confirm = KeyBinds.Lease("Confirm", "<Keyboard>/enter").In(MenuKeys);
+    //     public static readonly InputAction Pause = KeyBinds.Lease("Pause", "<Keyboard>/p").In(MenuKeys, PlayKeys);
+    //
+    // (declare the state ABOVE the actions that use it, or it's still null when they run)
+    // KeyBinds.SetState(MenuKeys) turns on only the actions in MenuKeys and turns the rest off.
+    // An action in NO state is always on.
+    public class KeyState
+    {
+        public readonly string name;
+        public readonly List<InputAction> actions = new List<InputAction>();
+        public KeyState(string name) { this.name = name; }
+    }
+
+    static readonly List<KeyState> states = new List<KeyState>();
+    static KeyState[] active = new KeyState[0];      // states that are on right now (none = everything on)
+
+    // Creating a name that already exists returns that same state.
+    public static KeyState CreateState(string name)
+    {
+        foreach (KeyState st in states)
+            if (st.name == name) return st;
+
+        KeyState s = new KeyState(name);
+        states.Add(s);
+        return s;
+    }
+
+    // Put an action in one or more states. Returns the action, so it chains onto Lease(...).
+    public static InputAction In(this InputAction action, params KeyState[] inStates)
+    {
+        foreach (KeyState st in inStates)
+            if (!st.actions.Contains(action)) st.actions.Add(action);
+        ApplyState(action);
+        return action;
+    }
+
+    // Switch which states are on. Pass several to have more than one on at once.
+    public static void SetState(params KeyState[] on)
+    {
+        LoadPending();
+        active = on;
+        foreach (InputAction action in leased) ApplyState(action);
+    }
+
+    public static bool IsInState(InputAction action, KeyState st) { return st.actions.Contains(action); }
+
+    // on if: it's in no state, no state has been set yet, or it's in one of the active states
+    static void ApplyState(InputAction action)
+    {
+        bool inAny = false, inActive = false;
+        foreach (KeyState st in states)
+        {
+            if (!st.actions.Contains(action)) continue;
+            inAny = true;
+            if (System.Array.IndexOf(active, st) >= 0) inActive = true;
+        }
+        bool on = !inAny || active.Length == 0 || inActive;
+        if (on) action.Enable();
+        else action.Disable();
     }
 
     // ===================================================================== keybinds menu
@@ -137,7 +208,7 @@ public static class KeyBinds
     {
         op.Dispose();
         op = null;
-        r.action.Enable();
+        ApplyState(r.action);             // back on only if its state is active
         LastRebindFrame = Time.frameCount;
         Save();
     }
@@ -175,6 +246,13 @@ public static class KeyBinds
             }
         }
         PlayerPrefs.Save();
+    }
+
+    // apply saved keys to every action leased since the last call
+    public static void LoadPending()
+    {
+        foreach (InputAction action in pending) Load(action);
+        pending.Clear();
     }
 
     static void Load(InputAction action)

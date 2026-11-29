@@ -165,7 +165,7 @@ public class HudView : MonoBehaviour
         GUI.matrix = baseM;
 
         GState st = RoomDirector.State;
-        if (rd.KeybindsOpen) { DrawKeybinds(rd); return; }
+        if (st == GState.Keybinds) { DrawKeybinds(rd); return; }
         if (st == GState.Title || st == GState.WeaponPick) { DrawTitle(rd); return; }
 
         DrawWorldLabels(rd);

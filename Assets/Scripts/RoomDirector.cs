@@ -2,26 +2,36 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
-public enum GState { Title, WeaponPick, Playing, Paused, Reward, Win, Lose }
+public enum GState { Title, WeaponPick, Playing, Paused, Reward, Win, Lose, Keybinds }
 
 // Owns the game flow: title -> pick a hero -> pick a primary weapon -> rooms (doors locked until enemies are cleared)
 // -> boss -> win / game over. Clearing a room gives a reward (see CombatData for the progression).
 // Also builds the room geometry (floor, walls, door) from code.
 public class RoomDirector : MonoBehaviour
 {
+    // ---------------------------------------------------------------- key states (one per screen)
+    // Declared ABOVE the keys, so they exist when the keys are put .In() them.
+    public static readonly KeyBinds.KeyState StartKeys      = KeyBinds.CreateState("Start");
+    public static readonly KeyBinds.KeyState WeaponPickKeys = KeyBinds.CreateState("WeaponPick");
+    public static readonly KeyBinds.KeyState GameplayKeys   = KeyBinds.CreateState("Gameplay");
+    public static readonly KeyBinds.KeyState PauseKeys      = KeyBinds.CreateState("Pause");
+    public static readonly KeyBinds.KeyState RewardKeys     = KeyBinds.CreateState("Rewards");
+    public static readonly KeyBinds.KeyState EndKeys        = KeyBinds.CreateState("WinLose");
+    public static readonly KeyBinds.KeyState KeybindKeys    = KeyBinds.CreateState("Keybinds");   // no leased keys: the menu reads its own
+
     // ---------------------------------------------------------------- keys (leased from KeyBinds, rebindable)
-    public static readonly InputAction Choice1 = KeyBinds.Lease("Choice1", "<Keyboard>/1");      // hero / weapon / reward 1
-    public static readonly InputAction Choice2 = KeyBinds.Lease("Choice2", "<Keyboard>/2");
-    public static readonly InputAction Choice3 = KeyBinds.Lease("Choice3", "<Keyboard>/3");      // reward 3
-    public static readonly InputAction MenuNext = KeyBinds.Lease("MenuNext", "<Keyboard>/rightArrow");
-    public static readonly InputAction MenuPrev = KeyBinds.Lease("MenuPrev", "<Keyboard>/leftArrow");
-    public static readonly InputAction Confirm = KeyBinds.Lease("Confirm", "<Keyboard>/enter", "<Keyboard>/space");
-    public static readonly InputAction ConfirmReward = KeyBinds.Lease("ConfirmReward", "<Keyboard>/enter");   // no Space: it's the ability key
-    public static readonly InputAction Back = KeyBinds.Lease("Back", "<Keyboard>/escape", "<Keyboard>/backspace");
-    public static readonly InputAction Pause = KeyBinds.Lease("Pause", "<Keyboard>/p", "<Keyboard>/escape");
-    public static readonly InputAction Retry = KeyBinds.Lease("Retry", "<Keyboard>/r");
-    public static readonly InputAction ToTitle = KeyBinds.Lease("ToTitle", "<Keyboard>/t");
-    public static readonly InputAction OpenKeybindsKey = KeyBinds.Lease("Keybinds", "<Keyboard>/k");
+    public static readonly InputAction Choice1 = KeyBinds.Lease("Choice1", "<Keyboard>/1").In(StartKeys, WeaponPickKeys, RewardKeys);      // hero / weapon / reward 1
+    public static readonly InputAction Choice2 = KeyBinds.Lease("Choice2", "<Keyboard>/2").In(StartKeys, WeaponPickKeys, RewardKeys);
+    public static readonly InputAction Choice3 = KeyBinds.Lease("Choice3", "<Keyboard>/3").In(RewardKeys);      // reward 3
+    public static readonly InputAction MenuNext = KeyBinds.Lease("MenuNext", "<Keyboard>/rightArrow").In(StartKeys, WeaponPickKeys, RewardKeys);
+    public static readonly InputAction MenuPrev = KeyBinds.Lease("MenuPrev", "<Keyboard>/leftArrow").In(StartKeys, WeaponPickKeys, RewardKeys);
+    public static readonly InputAction Confirm = KeyBinds.Lease("Confirm", "<Keyboard>/enter", "<Keyboard>/space").In(StartKeys, WeaponPickKeys);
+    public static readonly InputAction ConfirmReward = KeyBinds.Lease("ConfirmReward", "<Keyboard>/enter").In(RewardKeys);   // no Space: it's the ability key
+    public static readonly InputAction Back = KeyBinds.Lease("Back", "<Keyboard>/escape", "<Keyboard>/backspace").In(WeaponPickKeys);
+    public static readonly InputAction Pause = KeyBinds.Lease("Pause", "<Keyboard>/p", "<Keyboard>/escape").In(GameplayKeys, PauseKeys);
+    public static readonly InputAction Retry = KeyBinds.Lease("Retry", "<Keyboard>/r").In(EndKeys);
+    public static readonly InputAction ToTitle = KeyBinds.Lease("ToTitle", "<Keyboard>/t").In(EndKeys);
+    public static readonly InputAction OpenKeybindsKey = KeyBinds.Lease("Keybinds", "<Keyboard>/k").In(StartKeys, PauseKeys);
 
     public class RoomDef
     {
@@ -91,8 +101,8 @@ public class RoomDirector : MonoBehaviour
     GState afterReward;
     bool rewardPending;     // a room reward is about to show: keep the door shut until it's picked
 
-    // keybinds menu (an overlay, not a GState: opened from Title or Paused, Esc closes it)
-    public bool KeybindsOpen { get; private set; }
+    // keybinds menu (GState.Keybinds: opened from Title or Paused, Esc goes back)
+    GState keybindsReturn;                           // the screen the menu was opened from
     public int KeybindSel { get; private set; }      // highlighted row
     bool enterArmed;                                 // Enter was pressed in the menu (not while rebinding)
 
@@ -111,6 +121,23 @@ public class RoomDirector : MonoBehaviour
     {
         State = s;
         Time.timeScale = (s == GState.Playing) ? 1f : 0f;
+        KeyBinds.SetState(KeysFor(s));
+    }
+
+    // which key state each screen uses
+    static KeyBinds.KeyState KeysFor(GState s)
+    {
+        switch (s)
+        {
+            case GState.WeaponPick: return WeaponPickKeys;
+            case GState.Playing:    return GameplayKeys;
+            case GState.Paused:     return PauseKeys;
+            case GState.Reward:     return RewardKeys;
+            case GState.Win:
+            case GState.Lose:       return EndKeys;
+            case GState.Keybinds:   return KeybindKeys;
+            default:                return StartKeys;     // Title
+        }
     }
 
     // ---------------------------------------------------------------- room geometry
@@ -201,8 +228,6 @@ public class RoomDirector : MonoBehaviour
         Keyboard kb = Keyboard.current;
         if (kb == null) return;
 
-        if (KeybindsOpen) { UpdateKeybindsMenu(kb); return; }   // menu up -> nothing else runs
-
         switch (State)
         {
             case GState.Title:
@@ -259,6 +284,10 @@ public class RoomDirector : MonoBehaviour
                 if (OpenKeybindsKey.WasPressedThisFrame()) OpenKeybinds();
                 break;
 
+            case GState.Keybinds:
+                UpdateKeybindsMenu(kb);
+                break;
+
             case GState.Win:
             case GState.Lose:
                 if (Retry.WasPressedThisFrame()) StartGame();                 // retry with the same hero
@@ -272,9 +301,10 @@ public class RoomDirector : MonoBehaviour
     // they are NOT rebindable, so a player can never lock themselves out of the menu.
     void OpenKeybinds()
     {
-        KeybindsOpen = true;
+        keybindsReturn = State;
         KeybindSel = 0;
         enterArmed = false;
+        SetState(GState.Keybinds);            // KeybindKeys: every game key off while the menu is open
     }
 
     void UpdateKeybindsMenu(Keyboard kb)
@@ -282,7 +312,7 @@ public class RoomDirector : MonoBehaviour
         if (KeyBinds.IsRebinding) return;                              // waiting for the player's new key
         if (Time.frameCount == KeyBinds.LastRebindFrame) return;       // that key shouldn't also drive the menu
 
-        if (kb.escapeKey.wasPressedThisFrame) { KeybindsOpen = false; return; }
+        if (kb.escapeKey.wasPressedThisFrame) { SetState(keybindsReturn); return; }   // back, with that screen's keys
         if (kb.backspaceKey.wasPressedThisFrame) KeyBinds.ResetAll();
 
         int count = KeyBinds.Rows.Count;
