@@ -77,6 +77,11 @@ public class RoomDirector : MonoBehaviour
     GState afterReward;
     bool rewardPending;     // a room reward is about to show: keep the door shut until it's picked
 
+    // keybinds menu (an overlay, not a GState: opened from Title or Paused, Esc closes it)
+    public bool KeybindsOpen { get; private set; }
+    public int KeybindSel { get; private set; }      // highlighted row
+    bool enterArmed;                                 // Enter was pressed in the menu (not while rebinding)
+
     GameObject doorObj;
     BoxCollider2D doorCol;
     SpriteRenderer doorSr;
@@ -182,6 +187,8 @@ public class RoomDirector : MonoBehaviour
         Keyboard kb = Keyboard.current;
         if (kb == null) return;
 
+        if (KeybindsOpen) { UpdateKeybindsMenu(kb); return; }   // menu up -> nothing else runs
+
         switch (State)
         {
             case GState.Title:
@@ -189,6 +196,7 @@ public class RoomDirector : MonoBehaviour
                 if (kb.digit2Key.wasPressedThisFrame) SelectedChar = 1;
                 if (kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame)
                     SelectedChar = (SelectedChar + 1) % CombatData.Roster.Length;
+                if (kb.kKey.wasPressedThisFrame) OpenKeybinds();
                 if (kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
                 {
                     SelectedWeapon = 0;
@@ -234,6 +242,7 @@ public class RoomDirector : MonoBehaviour
 
             case GState.Paused:
                 if (kb.pKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) SetState(GState.Playing);
+                if (kb.kKey.wasPressedThisFrame) OpenKeybinds();
                 break;
 
             case GState.Win:
@@ -241,6 +250,39 @@ public class RoomDirector : MonoBehaviour
                 if (kb.rKey.wasPressedThisFrame) StartGame();                 // retry with the same hero
                 if (kb.tKey.wasPressedThisFrame) { ClearWorld(); SetState(GState.Title); }
                 break;
+        }
+    }
+
+    // ---------------------------------------------------------------- keybinds menu
+    // The menu's own keys (arrows, Enter, Esc, Backspace) read the keyboard directly on purpose:
+    // they are NOT rebindable, so a player can never lock themselves out of the menu.
+    void OpenKeybinds()
+    {
+        KeybindsOpen = true;
+        KeybindSel = 0;
+        enterArmed = false;
+    }
+
+    void UpdateKeybindsMenu(Keyboard kb)
+    {
+        if (KeyBinds.IsRebinding) return;                              // waiting for the player's new key
+        if (Time.frameCount == KeyBinds.LastRebindFrame) return;       // that key shouldn't also drive the menu
+
+        if (kb.escapeKey.wasPressedThisFrame) { KeybindsOpen = false; return; }
+        if (kb.backspaceKey.wasPressedThisFrame) KeyBinds.ResetAll();
+
+        int count = KeyBinds.Rows.Count;
+        if (count == 0) return;                                        // nothing leased yet
+        if (kb.downArrowKey.wasPressedThisFrame) KeybindSel = (KeybindSel + 1) % count;
+        if (kb.upArrowKey.wasPressedThisFrame) KeybindSel = (KeybindSel + count - 1) % count;
+
+        // start on RELEASE, so the Enter key itself isn't picked up as the new binding.
+        // enterArmed makes sure it was pressed here, not as the new key at the end of a rebind.
+        if (kb.enterKey.wasPressedThisFrame) enterArmed = true;
+        if (kb.enterKey.wasReleasedThisFrame && enterArmed)
+        {
+            enterArmed = false;
+            KeyBinds.StartRebind(KeyBinds.Rows[KeybindSel]);
         }
     }
 

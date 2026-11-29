@@ -165,6 +165,7 @@ public class HudView : MonoBehaviour
         GUI.matrix = baseM;
 
         GState st = RoomDirector.State;
+        if (rd.KeybindsOpen) { DrawKeybinds(rd); return; }
         if (st == GState.Title || st == GState.WeaponPick) { DrawTitle(rd); return; }
 
         DrawWorldLabels(rd);
@@ -467,7 +468,7 @@ public class HudView : MonoBehaviour
 
         DrawControls(new Rect(vw / 2f - 410f, 280f, 820f, 210f));
 
-        Txt(new Rect(0f, 520f, vw, 36f), "Press ENTER to choose this hero    (1 / 2 or Left / Right to switch)", 22, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 520f, vw, 36f), "Press ENTER to choose this hero    (1 / 2 or Left / Right to switch)    K = keybinds", 22, Color.white, TextAnchor.MiddleCenter, true, false);
         Txt(new Rect(0f, 572f, vw, 24f), "Rooms stay locked until every enemy is dead. Every enemy has a strength and a weakness - read the labels!", 14, Dim, TextAnchor.MiddleCenter, false, false);
         Txt(new Rect(0f, 598f, vw, 24f), "Clear rooms to earn an ACTION (room 1) and ELEMENTS (rooms 2 and 3). Beat the boss for a second weapon.", 14, Dim, TextAnchor.MiddleCenter, false, false);
         Txt(new Rect(0f, 630f, vw, 24f), "Attributes:  <color=#d9f2ff>SLASH</color>   <color=#80e08c>PUNCTURE</color>   <color=#ff9a3d>FIRE</color> (burns)   <color=#8fd4ff>FROZEN</color> (slows)", 14, Color.white, TextAnchor.MiddleCenter, false, false);
@@ -530,7 +531,37 @@ public class HudView : MonoBehaviour
         Fill(new Rect(0f, 0f, vw, 720f), new Color(0f, 0f, 0f, 0.75f));
         Txt(new Rect(0f, 70f, vw, 60f), "PAUSED", 44, Color.white, TextAnchor.MiddleCenter, true, false);
         DrawControls(new Rect(vw / 2f - 410f, 160f, 820f, 210f));
-        Txt(new Rect(0f, 400f, vw, 30f), "Press P or Esc to resume", 20, Gold, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 400f, vw, 30f), "Press P or Esc to resume     |     K = keybinds", 20, Gold, TextAnchor.MiddleCenter, true, false);
+    }
+
+    void DrawKeybinds(RoomDirector rd)
+    {
+        Fill(new Rect(0f, 0f, vw, 720f), new Color(0.05f, 0.05f, 0.08f, 1f));
+        Txt(new Rect(0f, 14f, vw, 44f), "KEYBINDS", 34, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 56f, vw, 22f), "Up / Down: choose     Enter: rebind     Backspace: reset all     Esc: back", 15, Dim, TextAnchor.MiddleCenter, false, false);
+
+        if (KeyBinds.Rows.Count == 0)
+            Txt(new Rect(0f, 120f, vw, 30f), "No keys leased yet", 18, Dim, TextAnchor.MiddleCenter, false, false);
+
+        // two columns so ~22 rows fit on a 720 px screen
+        int perCol = 12;
+        float colW = 400f;
+        float x0 = vw / 2f - colW - 10f;
+        for (int i = 0; i < KeyBinds.Rows.Count; i++)
+        {
+            KeyBinds.Row row = KeyBinds.Rows[i];
+            float x = x0 + (i / perCol) * (colW + 20f);
+            float y = 96f + (i % perCol) * 44f;
+            Rect r = new Rect(x, y, colW, 38f);
+
+            bool sel = (i == rd.KeybindSel);
+            Fill(r, sel ? new Color(0.22f, 0.24f, 0.32f) : new Color(0.12f, 0.13f, 0.18f));
+            if (sel) Fill(new Rect(r.x, r.y, 4f, r.height), Gold);
+
+            string key = (sel && KeyBinds.IsRebinding) ? "Press a key...  (Esc cancels)" : KeyBinds.KeyText(row);
+            Txt(new Rect(r.x + 14f, r.y, 180f, r.height), row.label, 15, Color.white, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x + 190f, r.y, colW - 200f, r.height), key, 15, sel ? Gold : Dim, TextAnchor.MiddleRight, sel, false);
+        }
     }
 
     void DrawEnd(RoomDirector rd, bool won)
