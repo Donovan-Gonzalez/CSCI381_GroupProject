@@ -9,6 +9,20 @@ public enum GState { Title, WeaponPick, Playing, Paused, Reward, Win, Lose }
 // Also builds the room geometry (floor, walls, door) from code.
 public class RoomDirector : MonoBehaviour
 {
+    // ---------------------------------------------------------------- keys (leased from KeyBinds, rebindable)
+    public static readonly InputAction Choice1 = KeyBinds.Lease("Choice1", "<Keyboard>/1");      // hero / weapon / reward 1
+    public static readonly InputAction Choice2 = KeyBinds.Lease("Choice2", "<Keyboard>/2");
+    public static readonly InputAction Choice3 = KeyBinds.Lease("Choice3", "<Keyboard>/3");      // reward 3
+    public static readonly InputAction MenuNext = KeyBinds.Lease("MenuNext", "<Keyboard>/rightArrow");
+    public static readonly InputAction MenuPrev = KeyBinds.Lease("MenuPrev", "<Keyboard>/leftArrow");
+    public static readonly InputAction Confirm = KeyBinds.Lease("Confirm", "<Keyboard>/enter", "<Keyboard>/space");
+    public static readonly InputAction ConfirmReward = KeyBinds.Lease("ConfirmReward", "<Keyboard>/enter");   // no Space: it's the ability key
+    public static readonly InputAction Back = KeyBinds.Lease("Back", "<Keyboard>/escape", "<Keyboard>/backspace");
+    public static readonly InputAction Pause = KeyBinds.Lease("Pause", "<Keyboard>/p", "<Keyboard>/escape");
+    public static readonly InputAction Retry = KeyBinds.Lease("Retry", "<Keyboard>/r");
+    public static readonly InputAction ToTitle = KeyBinds.Lease("ToTitle", "<Keyboard>/t");
+    public static readonly InputAction OpenKeybindsKey = KeyBinds.Lease("Keybinds", "<Keyboard>/k");
+
     public class RoomDef
     {
         public string name;
@@ -192,12 +206,12 @@ public class RoomDirector : MonoBehaviour
         switch (State)
         {
             case GState.Title:
-                if (kb.digit1Key.wasPressedThisFrame) SelectedChar = 0;
-                if (kb.digit2Key.wasPressedThisFrame) SelectedChar = 1;
-                if (kb.leftArrowKey.wasPressedThisFrame || kb.rightArrowKey.wasPressedThisFrame)
+                if (Choice1.WasPressedThisFrame()) SelectedChar = 0;
+                if (Choice2.WasPressedThisFrame()) SelectedChar = 1;
+                if (MenuPrev.WasPressedThisFrame() || MenuNext.WasPressedThisFrame())
                     SelectedChar = (SelectedChar + 1) % CombatData.Roster.Length;
-                if (kb.kKey.wasPressedThisFrame) OpenKeybinds();
-                if (kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame)
+                if (OpenKeybindsKey.WasPressedThisFrame()) OpenKeybinds();
+                if (Confirm.WasPressedThisFrame())
                 {
                     SelectedWeapon = 0;
                     SetState(GState.WeaponPick);
@@ -207,12 +221,12 @@ public class RoomDirector : MonoBehaviour
             case GState.WeaponPick:
             {
                 int n = CombatData.Roster[SelectedChar].weapons.Length;
-                if (kb.digit1Key.wasPressedThisFrame) SelectedWeapon = 0;
-                if (kb.digit2Key.wasPressedThisFrame && n > 1) SelectedWeapon = 1;
-                if (kb.rightArrowKey.wasPressedThisFrame) SelectedWeapon = (SelectedWeapon + 1) % n;
-                if (kb.leftArrowKey.wasPressedThisFrame) SelectedWeapon = (SelectedWeapon + n - 1) % n;
-                if (kb.escapeKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame) SetState(GState.Title);
-                else if (kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame) StartGame();
+                if (Choice1.WasPressedThisFrame()) SelectedWeapon = 0;
+                if (Choice2.WasPressedThisFrame() && n > 1) SelectedWeapon = 1;
+                if (MenuNext.WasPressedThisFrame()) SelectedWeapon = (SelectedWeapon + 1) % n;
+                if (MenuPrev.WasPressedThisFrame()) SelectedWeapon = (SelectedWeapon + n - 1) % n;
+                if (Back.WasPressedThisFrame()) SetState(GState.Title);
+                else if (Confirm.WasPressedThisFrame()) StartGame();
                 break;
             }
 
@@ -220,12 +234,12 @@ public class RoomDirector : MonoBehaviour
             {
                 int n = RewardOptions.Count;
                 if (n == 0) { SetState(afterReward); break; }
-                if (kb.digit1Key.wasPressedThisFrame) RewardSel = 0;
-                if (kb.digit2Key.wasPressedThisFrame && n > 1) RewardSel = 1;
-                if (kb.digit3Key.wasPressedThisFrame && n > 2) RewardSel = 2;
-                if (kb.rightArrowKey.wasPressedThisFrame) RewardSel = (RewardSel + 1) % n;
-                if (kb.leftArrowKey.wasPressedThisFrame) RewardSel = (RewardSel + n - 1) % n;
-                if (kb.enterKey.wasPressedThisFrame)      // Enter only, so Space doesn't also trigger the ability
+                if (Choice1.WasPressedThisFrame()) RewardSel = 0;
+                if (Choice2.WasPressedThisFrame() && n > 1) RewardSel = 1;
+                if (Choice3.WasPressedThisFrame() && n > 2) RewardSel = 2;
+                if (MenuNext.WasPressedThisFrame()) RewardSel = (RewardSel + 1) % n;
+                if (MenuPrev.WasPressedThisFrame()) RewardSel = (RewardSel + n - 1) % n;
+                if (ConfirmReward.WasPressedThisFrame())      // Enter only, so Space doesn't also trigger the ability
                 {
                     RewardOption o = RewardOptions[RewardSel];
                     if (o.apply != null) o.apply();
@@ -235,20 +249,20 @@ public class RoomDirector : MonoBehaviour
             }
 
             case GState.Playing:
-                if (kb.pKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) SetState(GState.Paused);
+                if (Pause.WasPressedThisFrame()) SetState(GState.Paused);
                 RoomTime += Time.deltaTime;
                 if (DoorOpen && !rewardPending && Hero != null && Hero.transform.position.x > Center.x + RoomW / 2f + 0.3f) NextRoom();
                 break;
 
             case GState.Paused:
-                if (kb.pKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame) SetState(GState.Playing);
-                if (kb.kKey.wasPressedThisFrame) OpenKeybinds();
+                if (Pause.WasPressedThisFrame()) SetState(GState.Playing);
+                if (OpenKeybindsKey.WasPressedThisFrame()) OpenKeybinds();
                 break;
 
             case GState.Win:
             case GState.Lose:
-                if (kb.rKey.wasPressedThisFrame) StartGame();                 // retry with the same hero
-                if (kb.tKey.wasPressedThisFrame) { ClearWorld(); SetState(GState.Title); }
+                if (Retry.WasPressedThisFrame()) StartGame();                 // retry with the same hero
+                if (ToTitle.WasPressedThisFrame()) { ClearWorld(); SetState(GState.Title); }
                 break;
         }
     }
