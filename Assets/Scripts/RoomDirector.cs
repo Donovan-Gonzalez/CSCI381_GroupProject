@@ -113,6 +113,8 @@ public class RoomDirector : MonoBehaviour
     void Awake()
     {
         Instance = this;
+        // lease the hero's keys now (its static fields), so they're in the keybinds menu before the first run
+        System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(HeroController).TypeHandle);
         SetState(GState.Title);
         BuildRoom();
     }
