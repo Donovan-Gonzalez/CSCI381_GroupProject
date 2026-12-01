@@ -73,13 +73,13 @@ public class RoomDirector : MonoBehaviour
         new RoomDef
         {
             name = "1-3  Mage Sanctum",
-            tip = "MAGES resist FIRE but crumple to SLASH. Their orbs aim where you're going - keep moving! Press UP / DOWN to switch element.",
+            tip = "MAGES resist FIRE but crumple to SLASH. Their orbs aim where you're going - keep moving! Press {elementKeys} to switch element.",
             foes = new[] { FoeType.Mage, FoeType.Mage, FoeType.Archer }
         },
         new RoomDef
         {
             name = "BOSS  The Warden",
-            tip = "The Warden's weakness CHANGES each phase. Watch his glowing aura and the WEAK label, then switch element with UP / DOWN!",
+            tip = "The Warden's weakness CHANGES each phase. Watch his glowing aura and the WEAK label, then switch element with {elementKeys}!",
             foes = new[] { FoeType.Boss }
         }
     };
@@ -470,7 +470,7 @@ public class RoomDirector : MonoBehaviour
                 opts.Add(new RewardOption
                 {
                     title = CombatData.ElementNames[el],
-                    desc = "Adds " + CombatData.ElementEffect[el] + "\nYour attack becomes: " + f.name + "\nSwitch with UP / DOWN",
+                    desc = "Adds " + CombatData.ElementEffect[el] + "\nYour attack becomes: " + f.name + "\nSwitch with " + HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys(),
                     apply = () => Hero.AddElement(0, el)
                 });
             }
@@ -498,7 +498,7 @@ public class RoomDirector : MonoBehaviour
             });
         }
         OfferReward("STAGE CLEARED  -  CHOOSE A SECONDARY WEAPON",
-                    "Switch weapons with LEFT / RIGHT. It starts with its default action.", opts, GState.Win);
+                    "Switch weapons with " + HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys() + ". It starts with its default action.", opts, GState.Win);
     }
 
     static string AttrList(FunctionDef f)

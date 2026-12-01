@@ -177,6 +177,10 @@ public static class KeyBinds
     }
 
     // Text for the menu, e.g. "P", "Escape", "Left Button"
+    // the key(s) an action is bound to right now, e.g. "P | Escape", "W/A/S/D" (follows rebinds)
+    // extension method: call it on any action, e.g. RoomDirector.Pause.Keys()
+    public static string Keys(this InputAction action) { return action.GetBindingDisplayString(); }
+
     public static string KeyText(Row r)
     {
         return r.action.GetBindingDisplayString(r.index);
