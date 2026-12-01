@@ -7,6 +7,15 @@ using UnityEngine.InputSystem;
 //   Left / Right = switch weapon (primary / secondary),  Up / Down = switch element (none / Ignite / Chill).
 public class HeroController : MonoBehaviour
 {
+    // ---------------------------------------------------------------- keys (leased from KeyBinds, rebindable)
+    // All in the Gameplay key state, so they're off on every other screen.
+    public static readonly InputAction Move = KeyBinds.LeaseAxis("Move", "<Keyboard>/w", "<Keyboard>/s", "<Keyboard>/a", "<Keyboard>/d").In(RoomDirector.GameplayKeys);
+    public static readonly InputAction NextWeapon = KeyBinds.Lease("NextWeapon", "<Keyboard>/rightArrow").In(RoomDirector.GameplayKeys);
+    public static readonly InputAction PrevWeapon = KeyBinds.Lease("PrevWeapon", "<Keyboard>/leftArrow").In(RoomDirector.GameplayKeys);
+    public static readonly InputAction NextElement = KeyBinds.Lease("NextElement", "<Keyboard>/upArrow").In(RoomDirector.GameplayKeys);
+    public static readonly InputAction PrevElement = KeyBinds.Lease("PrevElement", "<Keyboard>/downArrow").In(RoomDirector.GameplayKeys);
+    public static readonly InputAction Ability = KeyBinds.Lease("Ability", "<Keyboard>/space").In(RoomDirector.GameplayKeys);
+
     // A weapon the hero owns, with the progress made on it this run.
     public class OwnedWeapon
     {
@@ -209,9 +218,6 @@ public class HeroController : MonoBehaviour
             return;
         }
 
-        Keyboard kb = Keyboard.current;
-        if (kb == null) return;
-
         float dt = Time.deltaTime;
 
         // ----- timers -----
@@ -230,21 +236,19 @@ public class HeroController : MonoBehaviour
 
         // ----- equipment: left/right = weapon, up/down = element -----
         int nw = Weapons.Count;
-        if (kb.rightArrowKey.wasPressedThisFrame) WeaponSlot = (WeaponSlot + 1) % nw;
-        if (kb.leftArrowKey.wasPressedThisFrame) WeaponSlot = (WeaponSlot + nw - 1) % nw;
+        if (NextWeapon.WasPressedThisFrame()) WeaponSlot = (WeaponSlot + 1) % nw;
+        if (PrevWeapon.WasPressedThisFrame()) WeaponSlot = (WeaponSlot + nw - 1) % nw;
 
         OwnedWeapon eq = Equipped;
         int ns = eq.SlotCount;
-        if (kb.upArrowKey.wasPressedThisFrame) eq.elementSlot = (eq.elementSlot + 1) % ns;
-        if (kb.downArrowKey.wasPressedThisFrame) eq.elementSlot = (eq.elementSlot + ns - 1) % ns;
+        if (NextElement.WasPressedThisFrame()) eq.elementSlot = (eq.elementSlot + 1) % ns;
+        if (PrevElement.WasPressedThisFrame()) eq.elementSlot = (eq.elementSlot + ns - 1) % ns;
 
         // ----- movement -----
-        Vector2 move = new Vector2(
-            (kb.dKey.isPressed ? 1f : 0f) - (kb.aKey.isPressed ? 1f : 0f),
-            (kb.wKey.isPressed ? 1f : 0f) - (kb.sKey.isPressed ? 1f : 0f));
+        Vector2 move = Move.ReadValue<Vector2>();
         if (move.sqrMagnitude > 1f) move.Normalize();
 
-        if (kb.spaceKey.wasPressedThisFrame) UseAbility(move);
+        if (Ability.WasPressedThisFrame()) UseAbility(move);
 
         if (dashT > 0f)
         {

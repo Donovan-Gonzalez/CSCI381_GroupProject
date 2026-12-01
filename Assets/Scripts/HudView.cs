@@ -52,6 +52,15 @@ public class HudView : MonoBehaviour
     }
 
     // ------------------------------------------------------------------ helpers
+    // the key that picks card i on the hero / weapon / reward screens (follows rebinds)
+    static string ChoiceKey(int i)
+    {
+        if (i == 0) return RoomDirector.Choice1.Keys();
+        if (i == 1) return RoomDirector.Choice2.Keys();
+        if (i == 2) return RoomDirector.Choice3.Keys();
+        return (i + 1).ToString();
+    }
+
     void Fill(Rect r, Color c)
     {
         GUI.color = c;
@@ -165,6 +174,7 @@ public class HudView : MonoBehaviour
         GUI.matrix = baseM;
 
         GState st = RoomDirector.State;
+        if (st == GState.Keybinds) { DrawKeybinds(rd); return; }
         if (st == GState.Title || st == GState.WeaponPick) { DrawTitle(rd); return; }
 
         DrawWorldLabels(rd);
@@ -255,14 +265,14 @@ public class HudView : MonoBehaviour
         Box(new Rect(120f, 570f, 222f, 72f), new Color(0.12f, 0.13f, 0.18f), Color.clear, 0f, 6f);
         if (h.ability == HeroAbility.Dash)
         {
-            Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [Space]  Dash", 13, Color.white, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [" + HeroController.Ability.Keys() + "]  Dash", 13, Color.white, TextAnchor.MiddleLeft, true, false);
             for (int i = 0; i < 2; i++)
                 Box(new Rect(130f + i * 26f, 600f, 20f, 20f), i < h.DashCharges ? h.heroColor : new Color(0.25f, 0.27f, 0.33f), Color.clear, 0f, 4f);
             Txt(new Rect(186f, 594f, 150f, 44f), "Dash, then a melee hit = Dash Slash", 11, Dim, TextAnchor.MiddleLeft, false, true);
         }
         else
         {
-            Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [Space]  Surge", 13, Color.white, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [" + HeroController.Ability.Keys() + "]  Surge", 13, Color.white, TextAnchor.MiddleLeft, true, false);
             string status;
             Color sc;
             if (h.SurgeLeft > 0f) { status = "ACTIVE  " + h.SurgeLeft.ToString("0.0") + "s"; sc = Gold; }
@@ -273,7 +283,7 @@ public class HudView : MonoBehaviour
         }
 
         Txt(new Rect(16f, 650f, 326f, 60f),
-            "Attacks fire <b>automatically</b> at the nearest enemy (gold marker).\nYou just move: <b>W A S D</b>.",
+            "Attacks fire <b>automatically</b> at the nearest enemy (gold marker).\nYou just move: <b>" + HeroController.Move.Keys() + "</b>.",
             12, Dim, TextAnchor.UpperLeft, false, true);
 
         DrawEquipment(h, Mathf.Max(356f, pw - 16f - 904f));
@@ -408,7 +418,7 @@ public class HudView : MonoBehaviour
         }
 
         Txt(new Rect(vw - 276f, 4f, 260f, 20f), "Enemies left: " + rd.Remaining, 16, Color.white, TextAnchor.MiddleRight, true, false);
-        Txt(new Rect(vw - 276f, 22f, 260f, 16f), "P = pause + controls", 11, Dim, TextAnchor.MiddleRight, false, false);
+        Txt(new Rect(vw - 276f, 22f, 260f, 16f), RoomDirector.Pause.Keys() + " = pause + controls", 11, Dim, TextAnchor.MiddleRight, false, false);
 
         if (rd.DoorOpen && RoomDirector.State == GState.Playing)
             Txt(new Rect(0f, 44f, vw, 24f), "DOOR UNLOCKED  -  head RIGHT to the next room", 16, new Color(0.5f, 1f, 0.6f), TextAnchor.MiddleCenter, true, false);
@@ -419,7 +429,7 @@ public class HudView : MonoBehaviour
         if (rd.RoomTime > 25f || rd.DoorOpen) return;
         Rect r = new Rect(vw / 2f - 420f, 70f, 840f, 44f);
         Fill(r, new Color(0f, 0f, 0f, 0.6f));
-        Txt(new Rect(r.x + 10f, r.y, r.width - 20f, r.height), rd.Rooms[rd.RoomIndex].tip, 14, Color.white, TextAnchor.MiddleCenter, false, true);
+        Txt(new Rect(r.x + 10f, r.y, r.width - 20f, r.height), rd.Rooms[rd.RoomIndex].tip.Replace("{elementKeys}", HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys()), 14, Color.white, TextAnchor.MiddleCenter, false, true);
     }
 
     // ------------------------------------------------------------------ screens
@@ -430,12 +440,12 @@ public class HudView : MonoBehaviour
 
         string[,] rows =
         {
-            { "W A S D", "Move  (that's all your left hand does, plus Space)" },
+            { HeroController.Move.Keys(), "Move  (that's all your left hand does, plus " + HeroController.Ability.Keys() + ")" },
             { "(automatic)", "Attacks fire on their own at the nearest enemy in range" },
-            { "Left / Right arrows", "Switch weapon  (primary / secondary)" },
-            { "Up / Down arrows", "Switch element  (none / Ignite / Chill)" },
-            { "Space", "Character ability  (Vanguard: Dash, Ember: Surge)" },
-            { "P or Esc", "Pause" }
+            { HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys(), "Switch weapon  (primary / secondary)" },
+            { HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys(), "Switch element  (none / Ignite / Chill)" },
+            { HeroController.Ability.Keys(), "Character ability  (Vanguard: Dash, Ember: Surge)" },
+            { RoomDirector.Pause.Keys(), "Pause" }
         };
 
         for (int i = 0; i < rows.GetLength(0); i++)
@@ -461,13 +471,13 @@ public class HudView : MonoBehaviour
             Rect r = new Rect(vw / 2f - 410f + i * 420f, 110f, 400f, 150f);
             bool sel = (i == rd.SelectedChar);
             Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
-            Txt(new Rect(r.x + 14f, r.y + 6f, 372f, 34f), "[" + (i + 1) + "]  " + c.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x + 14f, r.y + 6f, 372f, 34f), "[" + ChoiceKey(i) + "]  " + c.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
             Txt(new Rect(r.x + 14f, r.y + 44f, 372f, 100f), c.blurb, 14, Color.white, TextAnchor.UpperLeft, false, true);
         }
 
         DrawControls(new Rect(vw / 2f - 410f, 280f, 820f, 210f));
 
-        Txt(new Rect(0f, 520f, vw, 36f), "Press ENTER to choose this hero    (1 / 2 or Left / Right to switch)", 22, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 520f, vw, 36f), "Press " + RoomDirector.Confirm.Keys() + " to choose this hero    (" + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to switch)    " + RoomDirector.OpenKeybindsKey.Keys() + " = keybinds", 22, Color.white, TextAnchor.MiddleCenter, true, false);
         Txt(new Rect(0f, 572f, vw, 24f), "Rooms stay locked until every enemy is dead. Every enemy has a strength and a weakness - read the labels!", 14, Dim, TextAnchor.MiddleCenter, false, false);
         Txt(new Rect(0f, 598f, vw, 24f), "Clear rooms to earn an ACTION (room 1) and ELEMENTS (rooms 2 and 3). Beat the boss for a second weapon.", 14, Dim, TextAnchor.MiddleCenter, false, false);
         Txt(new Rect(0f, 630f, vw, 24f), "Attributes:  <color=#d9f2ff>SLASH</color>   <color=#80e08c>PUNCTURE</color>   <color=#ff9a3d>FIRE</color> (burns)   <color=#8fd4ff>FROZEN</color> (slows)", 14, Color.white, TextAnchor.MiddleCenter, false, false);
@@ -485,7 +495,7 @@ public class HudView : MonoBehaviour
             Rect r = new Rect(vw / 2f - 410f + i * 420f, 110f, 400f, 190f);
             bool sel = (i == rd.SelectedWeapon);
             Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
-            Txt(new Rect(r.x + 14f, r.y + 6f, 372f, 34f), "[" + (i + 1) + "]  " + w.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x + 14f, r.y + 6f, 372f, 34f), "[" + ChoiceKey(i) + "]  " + w.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
             Icon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), SpriteFactory.WeaponTile(w.name), Color.white);
             Txt(new Rect(r.x + 14f, r.y + 44f, 372f, 60f), w.blurb, 14, Color.white, TextAnchor.UpperLeft, false, true);
             Txt(new Rect(r.x + 14f, r.y + 112f, 372f, 18f), "Starts with:  <b>" + f.name + "</b>", 14, Color.white, TextAnchor.MiddleLeft, false, false);
@@ -497,8 +507,8 @@ public class HudView : MonoBehaviour
 
         DrawControls(new Rect(vw / 2f - 410f, 320f, 820f, 210f));
 
-        Txt(new Rect(0f, 550f, vw, 36f), "Press ENTER to start    (1 / 2 or Left / Right to switch)", 22, Color.white, TextAnchor.MiddleCenter, true, false);
-        Txt(new Rect(0f, 594f, vw, 24f), "Esc = back to hero select.  The other weapon can be earned as your secondary weapon after the stage boss.", 14, Dim, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(0f, 550f, vw, 36f), "Press " + RoomDirector.Confirm.Keys() + " to start    (" + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to switch)", 22, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 594f, vw, 24f), RoomDirector.Back.Keys() + " = back to hero select.  The other weapon can be earned as your secondary weapon after the stage boss.", 14, Dim, TextAnchor.MiddleCenter, false, false);
     }
 
     void DrawReward(RoomDirector rd)
@@ -516,13 +526,14 @@ public class HudView : MonoBehaviour
             Rect r = new Rect(x0 + i * (cw + gap), 220f, cw, 190f);
             bool sel = (i == rd.RewardSel);
             Box(r, new Color(0.11f, 0.12f, 0.17f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
-            Txt(new Rect(r.x + 14f, r.y + 8f, cw - 28f, 34f), "[" + (i + 1) + "]  " + o.title, 22, sel ? Gold : Color.white, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x + 14f, r.y + 8f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + o.title, 22, sel ? Gold : Color.white, TextAnchor.MiddleLeft, true, false);
             Icon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), SpriteFactory.WeaponTile(o.title), Color.white);
             Txt(new Rect(r.x + 14f, r.y + 50f, cw - 28f, 130f), o.desc, 14, Color.white, TextAnchor.UpperLeft, false, true);
         }
 
-        string keys = n > 1 ? "1 / 2" + (n > 2 ? " / 3" : "") + " or Left / Right to choose    |    " : "";
-        Txt(new Rect(0f, 440f, vw, 30f), keys + "ENTER to confirm", 20, Color.white, TextAnchor.MiddleCenter, true, false);
+        string keys = n > 1 ? RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + (n > 2 ? " / " + RoomDirector.Choice3.Keys() : "")
+                             + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to choose    |    " : "";
+        Txt(new Rect(0f, 440f, vw, 30f), keys + RoomDirector.ConfirmReward.Keys() + " to confirm", 20, Color.white, TextAnchor.MiddleCenter, true, false);
     }
 
     void DrawPause()
@@ -530,7 +541,37 @@ public class HudView : MonoBehaviour
         Fill(new Rect(0f, 0f, vw, 720f), new Color(0f, 0f, 0f, 0.75f));
         Txt(new Rect(0f, 70f, vw, 60f), "PAUSED", 44, Color.white, TextAnchor.MiddleCenter, true, false);
         DrawControls(new Rect(vw / 2f - 410f, 160f, 820f, 210f));
-        Txt(new Rect(0f, 400f, vw, 30f), "Press P or Esc to resume", 20, Gold, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 400f, vw, 30f), "Press " + RoomDirector.Pause.Keys() + " to resume     |     " + RoomDirector.OpenKeybindsKey.Keys() + " = keybinds", 20, Gold, TextAnchor.MiddleCenter, true, false);
+    }
+
+    void DrawKeybinds(RoomDirector rd)
+    {
+        Fill(new Rect(0f, 0f, vw, 720f), new Color(0.05f, 0.05f, 0.08f, 1f));
+        Txt(new Rect(0f, 14f, vw, 44f), "KEYBINDS", 34, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 56f, vw, 22f), "Up / Down: choose     Enter: rebind     Backspace: reset all     Esc: back", 15, Dim, TextAnchor.MiddleCenter, false, false);
+
+        if (KeyBinds.Rows.Count == 0)
+            Txt(new Rect(0f, 120f, vw, 30f), "No keys leased yet", 18, Dim, TextAnchor.MiddleCenter, false, false);
+
+        // two columns so ~22 rows fit on a 720 px screen
+        int perCol = 12;
+        float colW = 400f;
+        float x0 = vw / 2f - colW - 10f;
+        for (int i = 0; i < KeyBinds.Rows.Count; i++)
+        {
+            KeyBinds.Row row = KeyBinds.Rows[i];
+            float x = x0 + (i / perCol) * (colW + 20f);
+            float y = 96f + (i % perCol) * 44f;
+            Rect r = new Rect(x, y, colW, 38f);
+
+            bool sel = (i == rd.KeybindSel);
+            Fill(r, sel ? new Color(0.22f, 0.24f, 0.32f) : new Color(0.12f, 0.13f, 0.18f));
+            if (sel) Fill(new Rect(r.x, r.y, 4f, r.height), Gold);
+
+            string key = (sel && KeyBinds.IsRebinding) ? "Press a key...  (Esc cancels)" : KeyBinds.KeyText(row);
+            Txt(new Rect(r.x + 14f, r.y, 180f, r.height), row.label, 15, Color.white, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x + 190f, r.y, colW - 200f, r.height), key, 15, sel ? Gold : Dim, TextAnchor.MiddleRight, sel, false);
+        }
     }
 
     void DrawEnd(RoomDirector rd, bool won)
@@ -548,6 +589,6 @@ public class HudView : MonoBehaviour
             Txt(new Rect(0f, 200f, vw, 70f), "GAME OVER", 58, new Color(1f, 0.35f, 0.35f), TextAnchor.MiddleCenter, true, false);
             Txt(new Rect(0f, 280f, vw, 30f), "You fell in  " + rd.Rooms[rd.RoomIndex].name, 20, Color.white, TextAnchor.MiddleCenter, false, false);
         }
-        Txt(new Rect(0f, 360f, vw, 30f), "Press R to retry (same hero + weapon)     |     T for the title screen", 20, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 360f, vw, 30f), "Press " + RoomDirector.Retry.Keys() + " to retry (same hero + weapon)     |     " + RoomDirector.ToTitle.Keys() + " for the title screen", 20, Color.white, TextAnchor.MiddleCenter, true, false);
     }
 }
