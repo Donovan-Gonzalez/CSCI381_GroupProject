@@ -38,11 +38,15 @@ public class BoltProjectile : MonoBehaviour
     Color splashColor;
 
     // Old signature, still used by enemies: a round orb.
-    public static void Spawn(Vector2 pos, Vector2 dir, float speed, float damage, List<Attr> attrs, float radius,
-                             bool friendly, Color color, int pierce, float aoe)
+    public static BoltProjectile Spawn(Vector2 pos, Vector2 dir, float speed, float damage, List<Attr> attrs, float radius,
+                                       bool friendly, Color color, int pierce, float aoe)
     {
-        Create(pos, dir, speed, damage, attrs, radius, friendly, color, pierce, aoe, ShotLook.Orb);
+        return Create(pos, dir, speed, damage, attrs, radius, friendly, color, pierce, aoe, ShotLook.Orb);
     }
+
+    // enemy shots remember who fired them (the Fire Soul Drain shield burns the shooter)
+    FoeController source;
+    public BoltProjectile SetSource(FoeController f) { source = f; return this; }
 
     public static BoltProjectile Create(Vector2 pos, Vector2 dir, float speed, float damage, List<Attr> attrs, float radius,
                                         bool friendly, Color color, int pierce, float aoe, ShotLook look)
@@ -229,7 +233,7 @@ public class BoltProjectile : MonoBehaviour
                 if (pierce > 0) pierce--;
                 else Destroy(gameObject);
             }
-            else if (other.GetComponent<HeroController>() == null)
+            else if (other.GetComponent<HeroController>() == null && other.GetComponent<RockPillar>() == null)   // the hero's own pillars don't block the hero's shots
             {
                 if (boomerang) { if (!returning) StartReturn(); }   // bounce off the wall and come back
                 else Destroy(gameObject);                          // hit a wall
@@ -240,7 +244,7 @@ public class BoltProjectile : MonoBehaviour
             HeroController hero = other.GetComponent<HeroController>();
             if (hero != null)
             {
-                hero.Hit(damage, transform.position);
+                hero.Hit(damage, transform.position, source);
                 Destroy(gameObject);
             }
             else if (other.GetComponent<FoeController>() == null)

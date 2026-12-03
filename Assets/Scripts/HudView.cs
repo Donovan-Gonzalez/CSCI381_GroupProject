@@ -259,7 +259,10 @@ public class HudView : MonoBehaviour
 
         Box(new Rect(120f, 540f, 222f, 22f), new Color(0.2f, 0.05f, 0.05f), Color.clear, 0f, 4f);
         if (h.hp > 0f) Box(new Rect(120f, 540f, 222f * (h.hp / h.maxHp), 22f), new Color(0.85f, 0.2f, 0.2f), Color.clear, 0f, 4f);
-        Txt(new Rect(120f, 540f, 222f, 22f), "HEALTH  " + Mathf.CeilToInt(h.hp) + " / " + Mathf.CeilToInt(h.maxHp), 12, Color.white, TextAnchor.MiddleCenter, true, false);
+        if (h.Shield > 0f)      // Soul Drain shield: a bar along the top of the health bar
+            Box(new Rect(120f, 540f, 222f * Mathf.Clamp01(h.Shield / h.maxHp), 5f), CombatData.SoulColor, Color.clear, 0f, 2f);
+        Txt(new Rect(120f, 540f, 222f, 22f), "HEALTH  " + Mathf.CeilToInt(h.hp) + " / " + Mathf.CeilToInt(h.maxHp)
+            + (h.Shield > 0f ? "   +" + Mathf.CeilToInt(h.Shield) + " SHIELD" : ""), 12, Color.white, TextAnchor.MiddleCenter, true, false);
 
         // ---- ability ----
         Box(new Rect(120f, 570f, 222f, 72f), new Color(0.12f, 0.13f, 0.18f), Color.clear, 0f, 6f);
@@ -277,6 +280,8 @@ public class HudView : MonoBehaviour
             Txt(new Rect(130f, 598f, 206f, 18f), ready ? "READY" : "Recharging  " + h.BlinkCooldown.ToString("0.0") + "s", 13,
                 ready ? new Color(0.5f, 1f, 0.6f) : Dim, TextAnchor.MiddleLeft, true, false);
             string note = "Teleport the way you're moving";
+            if (h.Equipped.id == CombatData.SoulBanner)
+                note = "Souls " + h.Souls + "/" + HeroController.MaxSouls + (h.Souls >= HeroController.MaxSouls ? " FULL" : "") + " [" + HeroController.Special.Keys() + "]  Wail " + (h.WailCooldown > 0f ? h.WailCooldown.ToString("0") + "s" : "ready");
             if (h.Equipped.Resolve().kind == FnKind.Deflect)      // show the Deflect guard + charge here too
                 note = "Guard " + (h.GuardCooldown > 0f ? h.GuardCooldown.ToString("0.0") + "s" : "ready")
                      + "   Reflect " + (h.DeflectCharged ? "READY" : h.DeflectCount + "/" + HeroController.BlocksToReflect);
@@ -457,12 +462,13 @@ public class HudView : MonoBehaviour
             { HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys(), "Switch weapon  (primary / secondary)" },
             { HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys(), "Switch element  (none / Ignite / Chill)" },
             { HeroController.Ability.Keys(), "Character ability  (Vanguard: Dash, Ember: Surge, Sorcerer: Blink)" },
+            { HeroController.Special.Keys(), "Special  (Soul Banner: Soul Burst - release your souls)" },
             { RoomDirector.Pause.Keys(), "Pause" }
         };
 
         for (int i = 0; i < rows.GetLength(0); i++)
         {
-            float y = area.y + 40f + i * 26f;
+            float y = area.y + 40f + i * 24f;
             Txt(new Rect(area.x + 16f, y, 190f, 24f), rows[i, 0], 15, Color.white, TextAnchor.MiddleLeft, true, false);
             Txt(new Rect(area.x + 210f, y, area.width - 226f, 24f), rows[i, 1], 14, Dim, TextAnchor.MiddleLeft, false, false);
         }
@@ -495,7 +501,7 @@ public class HudView : MonoBehaviour
         Txt(new Rect(0f, 520f, vw, 36f), "Press " + RoomDirector.Confirm.Keys() + " to choose this hero    (" + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + (nh > 2 ? " / " + RoomDirector.Choice3.Keys() : "") + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to switch)    " + RoomDirector.OpenKeybindsKey.Keys() + " = keybinds", 22, Color.white, TextAnchor.MiddleCenter, true, false);
         Txt(new Rect(0f, 572f, vw, 24f), "Rooms stay locked until every enemy is dead. Every enemy has a strength and a weakness - read the labels!", 14, Dim, TextAnchor.MiddleCenter, false, false);
         Txt(new Rect(0f, 598f, vw, 24f), "Clear rooms to earn an ACTION (room 1) and ELEMENTS (rooms 2 and 3). Beat the boss for a second weapon.", 14, Dim, TextAnchor.MiddleCenter, false, false);
-        Txt(new Rect(0f, 630f, vw, 24f), "Attributes:  <color=#d9f2ff>SLASH</color>   <color=#80e08c>PUNCTURE</color>   <color=#ff9a3d>FIRE</color> (burns)   <color=#8fd4ff>FROZEN</color> (slows)", 14, Color.white, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(0f, 630f, vw, 24f), "Attributes:  <color=#d9f2ff>SLASH</color>   <color=#80e08c>PUNCTURE</color>   <color=#ff9a3d>FIRE</color> (burns)   <color=#8fd4ff>FROZEN</color> (slows)   <color=#d9b380>IMPACT</color> (blunt)", 14, Color.white, TextAnchor.MiddleCenter, false, false);
     }
 
     void DrawWeaponPick(RoomDirector rd)
@@ -515,7 +521,7 @@ public class HudView : MonoBehaviour
             Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
             Txt(new Rect(r.x + 14f, r.y + 6f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + w.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
             Icon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), SpriteFactory.WeaponTile(w.name), Color.white);
-            Txt(new Rect(r.x + 14f, r.y + 44f, cw - 28f, 60f), w.blurb, 14, Color.white, TextAnchor.UpperLeft, false, true);
+            Txt(new Rect(r.x + 14f, r.y + 44f, cw - 28f, 64f), w.blurb, nw > 2 ? 12 : 14, Color.white, TextAnchor.UpperLeft, false, true);
             Txt(new Rect(r.x + 14f, r.y + 112f, cw - 28f, 18f), "Starts with:  <b>" + f.name + "</b>", 14, Color.white, TextAnchor.MiddleLeft, false, false);
             Txt(new Rect(r.x + 14f, r.y + 134f, cw - 28f, 18f), CombatData.StatLine(f), 13, Dim, TextAnchor.MiddleLeft, true, false);
             string attrs = "";
@@ -574,15 +580,17 @@ public class HudView : MonoBehaviour
             Txt(new Rect(0f, 120f, vw, 30f), "No keys leased yet", 18, Dim, TextAnchor.MiddleCenter, false, false);
 
         // two columns so ~22 rows fit on a 720 px screen
-        int perCol = 12;
+        // two columns; rows shrink a bit when there are many keys, so everything stays on screen
+        int perCol = Mathf.Max(12, Mathf.CeilToInt(KeyBinds.Rows.Count / 2f));
+        float rowH = Mathf.Min(44f, (712f - 96f) / perCol);
         float colW = 400f;
         float x0 = vw / 2f - colW - 10f;
         for (int i = 0; i < KeyBinds.Rows.Count; i++)
         {
             KeyBinds.Row row = KeyBinds.Rows[i];
             float x = x0 + (i / perCol) * (colW + 20f);
-            float y = 96f + (i % perCol) * 44f;
-            Rect r = new Rect(x, y, colW, 38f);
+            float y = 96f + (i % perCol) * rowH;
+            Rect r = new Rect(x, y, colW, rowH - 6f);
 
             bool sel = (i == rd.KeybindSel);
             Fill(r, sel ? new Color(0.22f, 0.24f, 0.32f) : new Color(0.12f, 0.13f, 0.18f));

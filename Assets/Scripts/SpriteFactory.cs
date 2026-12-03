@@ -57,6 +57,78 @@ public static class SpriteFactory
     static Sprite square;
     static Sprite circle;
 
+    // ---- pixel art drawn in code (point filtered, 1 world unit wide; scale it with Make's size) ----
+    public static Sprite PixelSprite(Color32[] px, int w, int h)
+    {
+        Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+        tex.filterMode = FilterMode.Point;
+        tex.wrapMode = TextureWrapMode.Clamp;
+        tex.SetPixels32(px);
+        tex.Apply();
+        return Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), Mathf.Max(w, h));
+    }
+
+    // rows top -> bottom; '.' = clear, other chars looked up in the palette
+    public static Sprite PixelArt(string[] rows, System.Collections.Generic.Dictionary<char, Color32> palette)
+    {
+        int h = rows.Length, w = rows[0].Length;
+        Color32[] px = new Color32[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                char c = rows[h - 1 - y][x];
+                px[y * w + x] = palette.ContainsKey(c) ? palette[c] : new Color32(0, 0, 0, 0);
+            }
+        return PixelSprite(px, w, h);
+    }
+
+    static Sprite skull;
+    // white, so it can be tinted (the Curse mark)
+    public static Sprite Skull
+    {
+        get
+        {
+            if (skull != null) return skull;
+            skull = PixelArt(new[]
+            {
+                "..WWWW..",
+                ".WWWWWW.",
+                "W..WW..W",
+                "W..WW..W",
+                "WWW..WWW",
+                ".WWWWWW.",
+                ".W.WW.W.",
+                "..W..W..",
+            }, new System.Collections.Generic.Dictionary<char, Color32> { { 'W', new Color32(255, 255, 255, 255) } });
+            return skull;
+        }
+    }
+
+    static Sprite bomb;
+    public static Sprite Bomb
+    {
+        get
+        {
+            if (bomb != null) return bomb;
+            bomb = PixelArt(new[]
+            {
+                "......YO",
+                ".....Y..",
+                "..KKKY..",
+                ".KKWKKK.",
+                "KKWKKKKK",
+                "KKKKKKKK",
+                ".KKKKKK.",
+                "..KKKK..",
+            }, new System.Collections.Generic.Dictionary<char, Color32>
+            {
+                { 'K', new Color32(30, 30, 36, 255) }, { 'W', new Color32(120, 120, 135, 255) },
+                { 'Y', new Color32(200, 170, 110, 255) }, { 'O', new Color32(255, 170, 40, 255) }
+            });
+            return bomb;
+        }
+    }
+
     public static Sprite Square
     {
         get { if (square == null) square = Build(false); return square; }
