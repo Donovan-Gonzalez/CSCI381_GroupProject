@@ -15,6 +15,7 @@ public class HeroController : MonoBehaviour
     public static readonly InputAction NextElement = KeyBinds.Lease("NextElement", "<Keyboard>/upArrow").In(RoomDirector.GameplayKeys);
     public static readonly InputAction PrevElement = KeyBinds.Lease("PrevElement", "<Keyboard>/downArrow").In(RoomDirector.GameplayKeys);
     public static readonly InputAction Ability = KeyBinds.Lease("Ability", "<Keyboard>/space").In(RoomDirector.GameplayKeys);
+    public static readonly InputAction Special = KeyBinds.Lease("Special", "<Keyboard>/e").In(RoomDirector.GameplayKeys);   // weapon special (Soul Banner: Soul Burst)
 
     // A weapon the hero owns, with the progress made on it this run.
     public class OwnedWeapon
@@ -88,6 +89,41 @@ public class HeroController : MonoBehaviour
     public float GuardCooldown { get; private set; }
     public const float GuardCd = 1.5f;
     public bool DeflectCharged { get { return DeflectCount >= BlocksToReflect; } }
+
+    // Hammer Homerun
+    HomerunBall ball;
+    float ballRespawn;
+
+    // Firearms Revolver: the drum next to the hero shows the bullets
+    public int Ammo { get; private set; } = 6;
+    RevolverDrum drum;
+    int drumMask = 0x3F;           // bit i = chamber i loaded
+    int drumSteps;                 // 60-degree turns so far; the chamber at the top is drumSteps % 6
+    bool reloading;
+    const float CockTime = 0.3f;          // after a reload: pulling back the hammer before the first shot
+    int reloadLoaded;
+    float reloadDur;
+    const float DrainShieldRate = 0.4f;   // Soul Drain: share of the damage that becomes shield
+
+    // Soul Banner: souls from kills, a shield from Soul Drain
+    // souls are never spent automatically: each one makes the banner's action stronger (see SoulBonus)
+    public const int MaxSouls = 5;
+    public const float SoulDamageBonus = 0.08f;  // Drain / Soldiers: +8% damage per soul
+    public const float SoulCurseTime = 0.6f;     // Curse: +0.6s per soul
+    public const float BurstDamage = 15f, BurstFullDamage = 25f, BurstRange = 9f;   // Soul Burst: per soul; more per soul when released full
+    public int Souls { get; private set; }
+    readonly List<SpriteRenderer> soulWisps = new List<SpriteRenderer>();   // one ghost flame circling the hero per soul
+    public float Shield { get; private set; }
+    public float ShieldCap { get { return 20f + 10f * Souls; } }
+    const float ShieldDecay = 4f;            // per second while not draining
+    bool shieldBurns;                        // shield came from a Fire Soul Drain: attackers that hit it are set on fire
+    bool drainingThisFrame;
+    SpriteRenderer bubble, bubbleRim;        // the shield drawn around the hero
+    float bubbleFlash;
+    FoeController drainTarget;
+    public float WailCooldown { get; private set; }  // Soul Banner passive: scares off enemies that get too close
+    public const float WailCd = 5f, WailRadius = 2.5f, WailFear = 1f;
+    float drainTime;                         // seconds on the same enemy (Ice Soul Drain freezes at 2s)
     float dashT, dashRefill;
     Vector2 dashDir;
     int swingDir = 1;     // swings alternate left->right / right->left
@@ -248,6 +284,8 @@ public class HeroController : MonoBehaviour
         if (SurgeCooldown > 0f) SurgeCooldown -= dt;
         if (BlinkCooldown > 0f) BlinkCooldown -= dt;
         if (GuardCooldown > 0f) GuardCooldown -= dt;
+        drainingThisFrame = false;
+        if (WailCooldown > 0f) WailCooldown -= dt;
 
         if (DashCharges < 2)
         {
@@ -271,6 +309,7 @@ public class HeroController : MonoBehaviour
 
         // the frame a reward screen closes, its confirm key (Space) must not also fire the ability (feedback #1)
         if (Ability.WasPressedThisFrame() && Time.frameCount > RoomDirector.ResumeFrame) UseAbility(move);
+        if (Special.WasPressedThisFrame()) UseSpecial();
 
         if (dashT > 0f)
         {
@@ -301,20 +340,38 @@ public class HeroController : MonoBehaviour
         // ----- auto attack -----
         FunctionDef f = eq.Resolve();
         if (f.kind != FnKind.Barrage) ClearBarrage();     // switched away: the gathered orbs fade
-        if (f.kind != FnKind.Beam) HideBeam();
+        if (f.kind != FnKind.Beam && f.kind != FnKind.Drain) HideBeam();
+        if (f.kind != FnKind.Homerun && ball != null) { Destroy(ball.gameObject); ball = null; }   // switched away: the ball is gone
+
+        if (f.kind == FnKind.Revolver) UpdateDrum(f);
+        else if (drum != null) drum.Show(false);
 
         if (f.kind == FnKind.Barrage) UpdateBarrage(f);
         else if (f.kind == FnKind.Beam) UpdateBeam(f, dt);
+        else if (f.kind == FnKind.Drain) UpdateDrain(f, dt);
+        else if (f.kind == FnKind.Soldiers) UpdateSoldiers(f);
+        else if (f.kind == FnKind.Homerun) UpdateHomerun(f, dt);
         else if (cd <= 0f)
         {
             bool inRange = Target != null && Vector2.Distance(pos, Target.transform.position) <= f.EngageRange + Target.radius;
             if (inRange) Attack(f, Target);
         }
+        if (eq.id == CombatData.SoulBanner) UpdateWail();     // Soul Banner passive, whatever action is on
         if (f.kind == FnKind.Deflect && GuardCooldown <= 0f)
         {
             BoltProjectile shot = IncomingShot(f.reach + 0.4f);   // same distance DeflectShots catches
             if (shot != null) Guard(f, shot);
         }
+
+        // shield fades while not draining
+        if (!drainingThisFrame && Shield > 0f)
+        {
+            Shield = Mathf.Max(0f, Shield - ShieldDecay * dt);
+            if (Shield <= 0f) shieldBurns = false;
+        }
+
+        UpdateBubble(dt);
+        UpdateSoulWisps(eq.id == CombatData.SoulBanner);
 
         // ----- color feedback -----
         bodySr.color = flash > 0f ? Color.white : (invuln > 0f ? Color.Lerp(heroColor, Color.red, 0.5f) : heroColor);
@@ -434,6 +491,84 @@ public class HeroController : MonoBehaviour
                 DoArc(f, DeflectCharged ? new Color(1f, 0.85f, 0.3f) : col);
                 DeflectShots(f, col);
                 break;
+            case FnKind.Shockwave:
+                // a ring spreads out from the hero; StartWeaponAnim = the hammer comes down
+                ShockRing.Spawn(transform.position, f.reach, 0.25f, f.damage, f.attrs, f.stun, 0f, col, true);
+                StartWeaponAnim(2, 0.2f, 0f, 0f, 0.3f);
+                break;
+            case FnKind.RockSpike:
+            {
+                // the crack runs from the hero to just in front of the enemy, where the pillar bursts up
+                Vector2 from = transform.position;
+                Vector2 tp = target.transform.position;
+                Vector2 dir = (tp - from).sqrMagnitude > 0.0001f ? (tp - from).normalized : Face;
+                float dist = Vector2.Distance(from, tp);
+                float stop = Mathf.Max(1.2f, dist - target.radius - 0.55f);
+                Fissure.Spawn(from + dir * 0.4f, from + dir * stop, f.crack, f.damage, f.stun, f.aoe, f.duration, f.attrs);
+                StartWeaponAnim(2, 0.2f, 0f, 0f, 0.3f);
+                break;
+            }
+            case FnKind.Revolver:
+            {
+                // 6 quick shots; the last one crits, then the reload is the cooldown (so Surge speeds it up too)
+                bool last = Ammo <= 1;
+                FunctionDef shot = f;
+                if (last) { shot = f.Clone(); shot.damage *= 2f; }
+                Shoot(shot, Face, last ? new Color(1f, 0.85f, 0.3f) : col);
+                StartWeaponAnim(3, 0.1f, 0f, 0f, 0f);
+                Ammo--;
+                drumMask &= ~(1 << (drumSteps % 6));     // the chamber at the top is now empty; the drum turns
+                drumSteps++;
+                if (Ammo <= 0)
+                {
+                    reloading = true;
+                    reloadLoaded = 0;
+                    reloadDur = f.duration;
+                    cd = f.duration;
+                    HudView.Float(transform.position + Vector3.up * 0.9f, "RELOAD", new Color(0.8f, 0.8f, 0.85f));
+                }
+                break;
+            }
+            case FnKind.Bomb:
+            {
+                Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
+                Vector2 lead = trb != null ? trb.linearVelocity * (f.flight + f.delay) * 0.6f : Vector2.zero;
+                Vector2 at = (Vector2)target.transform.position + lead;
+                BombThrow.Spawn((Vector2)transform.position + Face * 0.4f, at, f.flight, f.delay, f.damage, f.aoe, f.attrs, col);
+                StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
+                break;
+            }
+            case FnKind.Bomber:
+            {
+                // shadow glides over the line; each explosion's circle shows, then they go off one after another
+                Vector2 from = transform.position;
+                Vector2 dir = Face;
+                Vector2 end = from + dir * f.spread * (f.count + 0.5f);
+                BomberShadow.Spawn(from, end, f.delay + f.tick * f.count);
+                for (int i = 0; i < f.count; i++)
+                    Blast.Spawn(from + dir * f.spread * (i + 1), f.aoe, f.delay + f.tick * i, f.damage, f.attrs, col);
+                break;
+            }
+            case FnKind.Curse:
+            {
+                // prefer an enemy in range that isn't cursed yet; souls make it last longer (+1s each, max 3)
+                FoeController pick = target;
+                float best = float.MaxValue;
+                foreach (FoeController foe in FoeController.All)
+                {
+                    if (foe == null || foe.IsDead || foe.IsCursed) continue;
+                    float d = Vector2.Distance(transform.position, foe.transform.position);
+                    if (d <= f.range + foe.radius && d < best) { best = d; pick = foe; }
+                }
+                pick.Damage(f.damage, f.attrs);
+                pick.Curse(f.duration + SoulCurseTime * Souls, f.attrs.Contains(Attr.Fire), f.attrs.Contains(Attr.Frozen), f.dot);
+                Vector2 from = transform.position;
+                Vector2 to = (Vector2)pick.transform.position - from;
+                Color cc = col; cc.a = 0.7f;
+                FadeSprite.Spawn(from + to / 2f, new Vector2(to.magnitude, 0.1f), cc, 0.25f, false, Angle(to));
+                StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+                break;
+            }
             case FnKind.Link:
             {
                 // no projectile: a chain snaps from the hero to the target, then links its neighbours
@@ -451,6 +586,7 @@ public class HeroController : MonoBehaviour
     static Color AttackColor(FunctionDef f)
     {
         if (f.attrs.Count > 0) return CombatData.AttrColor(f.attrs[f.attrs.Count - 1]);
+        if (f.kind == FnKind.Drain || f.kind == FnKind.Soldiers) return CombatData.SoulColor;
         return f.arcane ? CombatData.Arcane : Color.white;
     }
 
@@ -665,18 +801,301 @@ public class HeroController : MonoBehaviour
         barrageOrbs.Clear();
     }
 
+    // ---------------- Special key (E) ----------------
+    float noSpecialMsgT;
+    void UseSpecial()
+    {
+        if (Equipped.id == CombatData.SoulBanner) { SoulBurst(); return; }
+        if (Time.time > noSpecialMsgT)
+        {
+            noSpecialMsgT = Time.time + 1f;
+            HudView.Float(transform.position + Vector3.up * 1.1f, "No special for the " + Equipped.Def.name, new Color(0.7f, 0.7f, 0.75f));
+        }
+    }
+
+    // Soul Burst: every soul flies off as a homing ghost flame (15 each; 25 each if released at full souls)
+    void SoulBurst()
+    {
+        if (Souls <= 0)
+        {
+            HudView.Float(transform.position + Vector3.up * 1.1f, "No souls", new Color(0.7f, 0.7f, 0.75f));
+            return;
+        }
+        Vector2 pos = transform.position;
+        List<FoeController> near = new List<FoeController>();
+        foreach (FoeController foe in FoeController.All)
+            if (foe != null && !foe.IsDead && Vector2.Distance(pos, foe.transform.position) <= BurstRange + foe.radius) near.Add(foe);
+        if (near.Count == 0)
+        {
+            HudView.Float(transform.position + Vector3.up * 1.1f, "No target", new Color(0.7f, 0.7f, 0.75f));
+            return;
+        }
+
+        bool full = Souls >= MaxSouls;
+        float dmg = full ? BurstFullDamage : BurstDamage;
+        FunctionDef f = Equipped.Resolve();        // the banner's element rides along
+        Color col = full ? Color.Lerp(CombatData.SoulColor, Color.white, 0.35f) : CombatData.SoulColor;
+        for (int i = 0; i < Souls; i++)
+        {
+            float a = Time.time * 1.4f + i * Mathf.PI * 2f / MaxSouls;
+            Vector2 from = pos + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 1.25f;
+            BoltProjectile b = BoltProjectile.Create(from, from - pos, 10f, dmg, f.attrs, full ? 0.28f : 0.2f, true, col, 0, 0f, ShotLook.Orb);
+            b.SetHoming(near[i % near.Count]);
+        }
+        FadeSprite.Spawn(pos, Vector2.one * 3f, new Color(col.r, col.g, col.b, 0.45f), 0.35f, SpriteFactory.Circle, 0f, true);
+        HudView.Float(transform.position + Vector3.up * 1.4f, full ? "SOUL BURST!!" : "Soul Burst x" + Souls, col);
+        Souls = 0;
+    }
+
+    // ---------------- souls you can see ----------------
+    // one ghost flame per soul circling the hero (only while the banner is in hand); all brighter + pulsing when full
+    void UpdateSoulWisps(bool show)
+    {
+        int want = show ? Souls : 0;
+        while (soulWisps.Count < want)
+            soulWisps.Add(SpriteFactory.Make("Soul", SpriteFactory.Circle, CombatData.SoulColor, Vector2.one * 0.22f, 13, transform)
+                                       .GetComponent<SpriteRenderer>());
+        while (soulWisps.Count > want)
+        {
+            SpriteRenderer w = soulWisps[soulWisps.Count - 1];
+            soulWisps.RemoveAt(soulWisps.Count - 1);
+            if (w != null) Destroy(w.gameObject);
+        }
+        if (want == 0) return;
+
+        bool full = Souls >= MaxSouls;
+        float spin = Time.time * (full ? 2.2f : 1.4f);
+        for (int i = 0; i < soulWisps.Count; i++)
+        {
+            float a = spin + i * Mathf.PI * 2f / MaxSouls;
+            float bob = 0.06f * Mathf.Sin(Time.time * 6f + i);
+            soulWisps[i].transform.localPosition = new Vector3(Mathf.Cos(a) * 1.25f, Mathf.Sin(a) * 1.25f + bob, 0f);
+            float pulse = full ? 0.75f + 0.25f * Mathf.Sin(Time.time * 8f) : 0.7f + 0.1f * Mathf.Sin(Time.time * 5f + i);
+            soulWisps[i].transform.localScale = Vector3.one * (full ? 0.3f : 0.22f) * (0.9f + 0.2f * pulse);
+            Color c = full ? Color.Lerp(CombatData.SoulColor, Color.white, 0.35f) : CombatData.SoulColor;
+            c.a = pulse;
+            soulWisps[i].color = c;
+        }
+    }
+
+    // ---------------- Soul Drain shield bubble ----------------
+    // more solid the fuller the shield; flashes when hit; Fire shield = orange-red with flickering flames
+    void UpdateBubble(float dt)
+    {
+        if (bubble == null)
+        {
+            bubbleRim = SpriteFactory.Make("ShieldRim", SpriteFactory.Circle, Color.clear, Vector2.one * 1.6f, 11, transform).GetComponent<SpriteRenderer>();
+            bubble = SpriteFactory.Make("Shield", SpriteFactory.Circle, Color.clear, Vector2.one * 1.4f, 11, transform).GetComponent<SpriteRenderer>();
+        }
+        if (bubbleFlash > 0f) bubbleFlash -= dt;
+        bool on = Shield > 0f;
+        bubble.enabled = bubbleRim.enabled = on;
+        if (!on) return;
+
+        float k = Mathf.Clamp01(Shield / Mathf.Max(1f, ShieldCap));
+        Color c = shieldBurns ? new Color(1f, 0.45f, 0.2f) : CombatData.SoulColor;
+        float pulse = 0.03f * Mathf.Sin(Time.time * 4f);
+        Color fill = c; fill.a = 0.12f + 0.25f * k + pulse;
+        Color rim = c; rim.a = 0.18f + 0.3f * k;
+        if (shieldBurns)       // flames: the rim flickers and wobbles in size
+        {
+            rim.a *= 0.6f + 0.4f * Random.value;
+            bubbleRim.transform.localScale = Vector3.one * (1.6f + 0.12f * Random.value);
+        }
+        else bubbleRim.transform.localScale = Vector3.one * 1.6f;
+        if (bubbleFlash > 0f) { fill = Color.Lerp(fill, Color.white, 0.6f); fill.a = 0.55f; }
+        bubble.color = fill;
+        bubbleRim.color = rim;
+    }
+
+    // the shield was knocked out: it bursts outward in pieces
+    void ShatterBubble()
+    {
+        Vector2 p = transform.position;
+        Color c = shieldBurns ? new Color(1f, 0.45f, 0.2f) : CombatData.SoulColor;
+        FadeSprite.Spawn(p, Vector2.one * 2f, new Color(c.r, c.g, c.b, 0.5f), 0.3f, SpriteFactory.Circle, 0f, true);
+        for (int i = 0; i < 8; i++)
+        {
+            float a = i * Mathf.PI / 4f + Random.Range(-0.2f, 0.2f);
+            Vector2 d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+            FadeSprite.Spawn(p + d * 0.9f, new Vector2(0.22f, 0.1f), new Color(c.r, c.g, c.b, 0.85f), 0.35f, false, a * Mathf.Rad2Deg);
+        }
+        HudView.Float(transform.position + Vector3.up * 1.4f, "SHIELD BROKEN", c);
+    }
+
+    // ---------------- Firearms: Revolver drum ----------------
+    // during a reload one bullet goes in per 1/6 of the reload (the reload is the cooldown, so Surge speeds it up),
+    // each one into the chamber at the top, then the drum turns to the next
+    void UpdateDrum(FunctionDef f)
+    {
+        if (drum == null) drum = RevolverDrum.Create(transform);
+        drum.Show(true);
+        if (reloading)
+        {
+            int target = cd <= 0f ? f.count : Mathf.Clamp(Mathf.FloorToInt((1f - cd / reloadDur) * f.count), 0, f.count);
+            while (reloadLoaded < target)
+            {
+                drumMask |= 1 << (drumSteps % 6);
+                drumSteps++;
+                reloadLoaded++;
+            }
+            if (cd <= 0f)
+            {
+                reloading = false;
+                Ammo = f.count;
+                cd = CockTime;            // cock the hammer before the next shot (Surge speeds this up too)
+                drum.Kick();
+            }
+        }
+        drum.Set(drumMask, drumSteps);
+    }
+
+    // ---------------- Hammer: Homerun ----------------
+    void UpdateHomerun(FunctionDef f, float dt)
+    {
+        Color col = AttackColor(f);
+        if (ball != null) { ball.SetDef(f, col); return; }
+        if (ballRespawn > 0f) { ballRespawn -= dt; return; }
+        if (Target == null || Vector2.Distance(transform.position, Target.transform.position) > f.range + Target.radius) return;
+        ball = HomerunBall.Spawn(this, f, col, Face);
+        PlayBatSwing(Face);
+    }
+
+    public void OnBallDropped()
+    {
+        ball = null;
+        ballRespawn = Equipped.Resolve().cooldown;
+    }
+
+    public void PlayBatSwing(Vector2 dir)
+    {
+        StartWeaponAnim(1, 0.16f, 120f, swingDir, 1.5f);
+        swingDir = -swingDir;
+    }
+
+    // ---------------- Soul Banner ----------------
+    // called by FoeController when an enemy dies
+    public void OnFoeKilled(FoeController foe)
+    {
+        if (Weapons.Count == 0 || Equipped.id != CombatData.SoulBanner) return;
+        if (Souls < MaxSouls)
+        {
+            Souls++;
+            HudView.Float(foe.transform.position + Vector3.up * 0.6f, Souls >= MaxSouls ? "SOULS FULL!" : "+1 SOUL", CombatData.SoulColor);
+            SoulPickup.Spawn(foe.transform.position, transform);     // a wisp flies from the body to the hero
+        }
+
+        // Ice Spirit Soldiers: the dead enemy rises as an ice thrall (free, max 4)
+        FunctionDef f = Equipped.Resolve();
+        if (f.kind == FnKind.Soldiers && f.attrs.Contains(Attr.Frozen) && SpiritGhost.Count(SpiritGhost.Kind.Thrall) < SpiritGhost.MaxThralls)
+            SpiritGhost.Spawn(SpiritGhost.Kind.Thrall, foe.transform.position, f.damage, f.speed, f.duration, f.attrs, CombatData.AttrColor(Attr.Frozen));
+    }
+
+    // Soul Drain: tether to the nearest enemy, f.damage per second; half of it becomes a shield.
+    // Fire: the shield burns attackers. Ice: 2s on the same enemy freezes it for 1s.
+    void UpdateDrain(FunctionDef f, float dt)
+    {
+        Vector2 pos = transform.position;
+        bool ok = Target != null && Vector2.Distance(pos, Target.transform.position) <= f.range + Target.radius;
+        if (!ok) { HideBeam(); drainTarget = null; drainTime = 0f; return; }
+
+        drainingThisFrame = true;
+        if (Target != drainTarget) { drainTarget = Target; drainTime = 0f; }
+        drainTime += dt;
+
+        if (cd <= 0f)
+        {
+            cd = f.tick;
+            float dmg = f.damage * f.tick * (1f + SoulDamageBonus * Souls);
+            Target.Damage(dmg, f.attrs);
+            Shield = Mathf.Min(ShieldCap, Shield + dmg * DrainShieldRate);
+            if (f.attrs.Contains(Attr.Fire)) shieldBurns = true;
+        }
+
+        if (f.attrs.Contains(Attr.Frozen) && drainTime >= 2f && !Target.IsDead)
+        {
+            Target.Stun(1f, true);
+            HudView.Float(Target.transform.position + Vector3.up * (Target.radius + 0.6f), "FROZEN!", CombatData.AttrColor(Attr.Frozen));
+            drainTime = -1f;            // the next freeze is 3s later (1s frozen + 2s draining)
+        }
+
+        DrawTether(pos, Target.transform.position, AttackColor(f), 0.07f);
+    }
+
+    // Spirit Soldiers: one ghost every f.cooldown; max f.count alive, +1 per 2 souls; souls also add damage.
+    // Fire: they explode on contact instead.
+    void UpdateSoldiers(FunctionDef f)
+    {
+        if (cd > 0f || Target == null) return;
+        cd = f.cooldown;
+        bool fire = f.attrs.Contains(Attr.Fire);
+        SpiritGhost.Kind k = fire ? SpiritGhost.Kind.Bomber : SpiritGhost.Kind.Soldier;
+        Color col = AttackColor(f);
+        int alive = SpiritGhost.Count(SpiritGhost.Kind.Soldier) + SpiritGhost.Count(SpiritGhost.Kind.Bomber);
+        Vector2 pos = transform.position;
+        int max = f.count + Souls / 2;
+        if (alive >= max) return;
+        SpiritGhost.Spawn(k, pos + Random.insideUnitCircle * 0.6f, f.damage * (1f + SoulDamageBonus * Souls), f.speed, f.duration, f.attrs, col);
+        StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+    }
+
+    // Soul Banner passive: an enemy within WailRadius -> a ghostly wail scares everything close away (WailFear s)
+    void UpdateWail()
+    {
+        if (WailCooldown > 0f) return;
+        Vector2 pos = transform.position;
+        bool close = false;
+        foreach (FoeController foe in FoeController.All)
+            if (foe != null && !foe.IsDead && Vector2.Distance(pos, foe.transform.position) <= WailRadius + foe.radius) { close = true; break; }
+        if (!close) return;
+        WailCooldown = WailCd;
+        ShockRing.Spawn(pos, WailRadius, 0.2f, 0f, null, 0f, WailFear, CombatData.SoulColor, false);
+        HudView.Float(transform.position + Vector3.up * 1.1f, "WAIL!", CombatData.SoulColor);
+    }
+
+    // a line from a to b (shared by Beam and Soul Drain)
+    void DrawTether(Vector2 a, Vector2 b, Color c, float width)
+    {
+        if (beamSr == null)
+            beamSr = SpriteFactory.Make("Beam", SpriteFactory.Square, Color.white, Vector2.one, 14, null).GetComponent<SpriteRenderer>();
+        Vector2 to = b - a;
+        beamSr.enabled = true;
+        beamSr.transform.position = a + to / 2f;
+        beamSr.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(to.y, to.x) * Mathf.Rad2Deg);
+        beamSr.transform.localScale = new Vector3(to.magnitude, width + 0.02f * Mathf.Sin(Time.time * 20f), 1f);
+        c.a = 0.75f;
+        beamSr.color = c;
+    }
+
     void OnDestroy()
     {
+        if (ball != null) Destroy(ball.gameObject);
+        if (drum != null) Destroy(drum.gameObject);
         ClearBarrage();
         if (beamSr != null) Destroy(beamSr.gameObject);
     }
 
     // ---------------- taking damage ----------------
-    public void Hit(float dmg, Vector2 sourcePos)
+    // attacker = the enemy that hit (contact) or fired the shot; used by the Fire Soul Drain shield
+    public void Hit(float dmg, Vector2 sourcePos, FoeController attacker = null)
     {
         if (invuln > 0f || RoomDirector.State != GState.Playing) return;
 
         invuln = 0.5f;
+
+        // the Soul Drain shield takes the hit first
+        if (Shield > 0f)
+        {
+            float absorbed = Mathf.Min(Shield, dmg);
+            Shield -= absorbed;
+            dmg -= absorbed;
+            HudView.Float(transform.position + Vector3.up * 1.2f, "-" + Mathf.RoundToInt(absorbed) + " SHIELD", CombatData.SoulColor);
+            if (shieldBurns && attacker != null) attacker.Ignite();      // Fire: the shield burns whoever hit it
+            bubbleFlash = 0.15f;
+            if (Shield <= 0f) { ShatterBubble(); shieldBurns = false; }
+            if (dmg <= 0f) return;
+        }
+
         HudView.Float(transform.position + Vector3.up * 0.9f, "-" + Mathf.RoundToInt(dmg), new Color(1f, 0.35f, 0.35f));
 
         hp -= dmg;

@@ -377,6 +377,13 @@ public class RoomDirector : MonoBehaviour
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
         foreach (Blast bl in FindObjectsByType<Blast>()) Destroy(bl.gameObject);
+        foreach (ShockRing x in FindObjectsByType<ShockRing>()) Destroy(x.gameObject);
+        foreach (RockPillar x in FindObjectsByType<RockPillar>()) Destroy(x.gameObject);
+        foreach (BomberShadow x in FindObjectsByType<BomberShadow>()) Destroy(x.gameObject);
+        foreach (SpiritGhost x in FindObjectsByType<SpiritGhost>()) Destroy(x.gameObject);
+        foreach (HomerunBall x in FindObjectsByType<HomerunBall>()) Destroy(x.gameObject);
+        foreach (Fissure x in FindObjectsByType<Fissure>()) Destroy(x.gameObject);
+        foreach (BombThrow x in FindObjectsByType<BombThrow>()) Destroy(x.gameObject);
         if (Hero != null) Destroy(Hero.gameObject);
         Hero = null;
         foreach (SpriteRenderer sr in nextArrows) sr.enabled = false;
@@ -406,6 +413,13 @@ public class RoomDirector : MonoBehaviour
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
         foreach (Blast bl in FindObjectsByType<Blast>()) Destroy(bl.gameObject);
+        foreach (ShockRing x in FindObjectsByType<ShockRing>()) Destroy(x.gameObject);
+        foreach (RockPillar x in FindObjectsByType<RockPillar>()) Destroy(x.gameObject);
+        foreach (BomberShadow x in FindObjectsByType<BomberShadow>()) Destroy(x.gameObject);
+        foreach (SpiritGhost x in FindObjectsByType<SpiritGhost>()) Destroy(x.gameObject);
+        foreach (HomerunBall x in FindObjectsByType<HomerunBall>()) Destroy(x.gameObject);
+        foreach (Fissure x in FindObjectsByType<Fissure>()) Destroy(x.gameObject);
+        foreach (BombThrow x in FindObjectsByType<BombThrow>()) Destroy(x.gameObject);
 
         Hero.transform.position = new Vector3(Center.x - RoomW / 2f + 1.5f, Center.y, 0f);
         SetDoor(false);

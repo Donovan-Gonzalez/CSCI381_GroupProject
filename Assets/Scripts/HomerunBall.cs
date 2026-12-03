@@ -1,0 +1,120 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+// The Hammer's Homerun ball. Flies straight, bounces off walls and enemies (hitting them).
+// When it comes back near the hero, the hero bats it at the nearest enemy: every catch in a row
+// adds +15% damage (max 5 = +75%). Too many bounces or too long without a catch = dropped, combo lost.
+public class HomerunBall : MonoBehaviour
+{
+    public const int MaxCombo = 5;
+    public const float ComboStep = 0.15f;
+    const float CatchRadius = 1.5f;
+
+    public int Combo { get; private set; }
+
+    HeroController hero;
+    FunctionDef def;
+    Color baseColor;
+    Vector2 vel;
+    float sinceCatch, sinceHit;
+    int bounces;
+    FoeController lastFoe;
+    SpriteRenderer sr;
+
+    public static HomerunBall Spawn(HeroController hero, FunctionDef f, Color color, Vector2 dir)
+    {
+        GameObject go = new GameObject("HomerunBall");
+        go.transform.position = (Vector2)hero.transform.position + dir.normalized * 0.7f;
+        HomerunBall b = go.AddComponent<HomerunBall>();
+        b.hero = hero;
+        b.def = f;
+        b.baseColor = color;
+        b.vel = dir.normalized * f.speed;
+        b.sr = SpriteFactory.Make("Ball", SpriteFactory.Circle, color, Vector2.one * f.radius * 2f, 15, go.transform).GetComponent<SpriteRenderer>();
+        return b;
+    }
+
+    // the hero updates this every frame, so switching element changes the ball's attributes
+    public void SetDef(FunctionDef f, Color color) { def = f; baseColor = color; }
+
+    float Damage() { return def.damage * (1f + ComboStep * Combo); }
+
+    void Update()
+    {
+        if (RoomDirector.State != GState.Playing) return;
+        if (hero == null) { Destroy(gameObject); return; }
+        float dt = Time.deltaTime;
+        sinceCatch += dt;
+        sinceHit += dt;
+
+        Vector2 p = (Vector2)transform.position + vel * dt;
+        float r = def.radius;
+
+        // walls
+        Vector2 c = RoomDirector.Center;
+        float hx = RoomDirector.RoomW / 2f - r, hy = RoomDirector.RoomH / 2f - r;
+        if (p.x < c.x - hx || p.x > c.x + hx) { vel.x = -vel.x; p.x = Mathf.Clamp(p.x, c.x - hx, c.x + hx); bounces++; }
+        if (p.y < c.y - hy || p.y > c.y + hy) { vel.y = -vel.y; p.y = Mathf.Clamp(p.y, c.y - hy, c.y + hy); bounces++; }
+
+        // enemies: hit and bounce off
+        foreach (FoeController foe in new List<FoeController>(FoeController.All))
+        {
+            if (foe == null || foe.IsDead) continue;
+            if (foe == lastFoe && sinceHit < 0.25f) continue;
+            Vector2 fp = foe.transform.position;
+            if (Vector2.Distance(p, fp) > r + foe.radius) continue;
+            foe.Damage(Damage(), def.attrs);
+            Vector2 n = (p - fp).sqrMagnitude > 0.0001f ? (p - fp).normalized : -vel.normalized;
+            vel = Vector2.Reflect(vel, n);
+            p = fp + n * (r + foe.radius + 0.05f);
+            lastFoe = foe;
+            sinceHit = 0f;
+            bounces++;
+            break;
+        }
+
+        transform.position = p;
+
+        // catch: the ball is close and coming toward the hero
+        Vector2 hp = hero.transform.position;
+        if (sinceCatch > 0.35f && Vector2.Distance(p, hp) <= CatchRadius && Vector2.Dot(vel, hp - p) > 0f)
+        {
+            Combo = Mathf.Min(Combo + 1, MaxCombo);
+            bounces = 0;
+            sinceCatch = 0f;
+            FoeController aim = Nearest(p);
+            Vector2 dir = aim != null ? (Vector2)aim.transform.position - p : p - hp;
+            vel = dir.normalized * def.speed * (1f + 0.05f * Combo);
+            lastFoe = null;
+            hero.PlayBatSwing(dir);
+            HudView.Float(p + Vector2.up * 0.6f, Combo >= MaxCombo ? "x" + Combo + " MAX!" : "x" + Combo, new Color(1f, 0.85f, 0.3f));
+        }
+
+        // dropped
+        if (bounces > def.count || sinceCatch > def.duration)
+        {
+            if (Combo > 0) HudView.Float(p + Vector2.up * 0.6f, "DROPPED", new Color(0.7f, 0.7f, 0.75f));
+            hero.OnBallDropped();
+            Destroy(gameObject);
+            return;
+        }
+
+        // bigger and more golden with combo
+        float k = (float)Combo / MaxCombo;
+        sr.transform.localScale = Vector3.one * r * 2f * (1f + 0.5f * k);
+        sr.color = Color.Lerp(baseColor, new Color(1f, 0.85f, 0.3f), k);
+    }
+
+    static FoeController Nearest(Vector2 p)
+    {
+        FoeController best = null;
+        float bd = float.MaxValue;
+        foreach (FoeController f in FoeController.All)
+        {
+            if (f == null || f.IsDead) continue;
+            float d = Vector2.Distance(p, f.transform.position);
+            if (d < bd) { bd = d; best = f; }
+        }
+        return best;
+    }
+}

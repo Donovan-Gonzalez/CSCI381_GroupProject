@@ -29,6 +29,7 @@ public class FoeController : MonoBehaviour
     float speed;
     float slowT, contactCd, shootT, windupT, flash, invuln;
     float burnT, burnTick;          // Fire element: damage over time
+    float burnMult = 1f;            // weak burns (passed on by a Fire Curse) only do part of the damage
     float strafeDir = 1f;
     bool dead;
     bool windingUp;
@@ -48,6 +49,19 @@ public class FoeController : MonoBehaviour
     SpriteRenderer linkLine;
     float linkDps, linkTick;        // damage over time while chained
 
+    // control effects from the hero's weapons
+    float stunT;                    // can't move or attack (hammer, rock spike, ice Soul Drain)
+    bool frozenLook;                // the stun is a freeze: tinted ice blue
+    float fearT;                    // runs away from the hero and doesn't attack (Soul Banner Wail)
+    public bool IsStunned { get { return stunT > 0f; } }
+
+    // Curse (Soul Banner): takes more damage from everything; jumps to the nearest enemy when this one dies
+    public const float CurseBonus = 0.25f, IceCurseBonus = 0.5f, FireSpread = 0.25f;
+    float curseT, curseDps, curseTick;
+    bool curseFire, curseIce;
+    SpriteRenderer curseMark;
+    public bool IsCursed { get { return curseT > 0f; } }
+
     const float ArcherWindup = 0.35f;
     const float MageWindup = 0.9f;
 
@@ -57,7 +71,7 @@ public class FoeController : MonoBehaviour
     // multipliers per attribute: <1 = resists, >1 = weak. Index = (int)Attr
     public float[] Mods()
     {
-        float[] m = { 1f, 1f, 1f, 1f };
+        float[] m = { 1f, 1f, 1f, 1f, 1f };      // one per Attr
         switch (type)
         {
             case FoeType.Brute:
@@ -67,7 +81,7 @@ public class FoeController : MonoBehaviour
             case FoeType.Mage:
                 m[(int)Attr.Fire] = 0.4f; m[(int)Attr.Slash] = 2f; break;
             case FoeType.Boss:
-                m[(int)Attr.Slash] = 0.5f; m[(int)Attr.Puncture] = 0.5f; m[(int)Attr.Fire] = 0.5f; m[(int)Attr.Frozen] = 0.7f;
+                m[(int)Attr.Slash] = 0.5f; m[(int)Attr.Puncture] = 0.5f; m[(int)Attr.Fire] = 0.5f; m[(int)Attr.Frozen] = 0.7f; m[(int)Attr.Impact] = 0.5f;
                 m[(int)BossWeak[phase]] = 2.2f;
                 break;
         }
@@ -174,6 +188,7 @@ public class FoeController : MonoBehaviour
         float dt = Time.deltaTime;
         if (slowT > 0f) slowT -= dt;
         if (UpdateLink(dt)) return;     // the chain's damage over time killed it
+        if (UpdateCurse(dt)) return;    // the curse's damage over time killed it
         if (burnT > 0f)
         {
             burnT -= dt;
@@ -181,8 +196,8 @@ public class FoeController : MonoBehaviour
             if (burnTick <= 0f && invuln <= 0f)
             {
                 burnTick = 0.5f;
-                float tick = CombatData.BurnDps * 0.5f;
-                HudView.Float(transform.position + Vector3.up * (radius + 0.3f), Mathf.RoundToInt(tick).ToString(), new Color(1f, 0.55f, 0.2f));
+                float tick = CombatData.BurnDps * 0.5f * burnMult;
+                HudView.Float(transform.position + Vector3.up * (radius + 0.3f), tick.ToString(tick < 1f ? "0.0" : "0"), new Color(1f, 0.55f, 0.2f));
                 if (ApplyDamage(tick)) return;
             }
         }
@@ -197,7 +212,19 @@ public class FoeController : MonoBehaviour
         Vector2 dir = dist > 0.001f ? to / dist : Vector2.right;
         Vector2 vel = Vector2.zero;
 
-        switch (type)
+        if (stunT > 0f)
+        {
+            stunT -= dt;                          // stunned: stands still, no attacks, any charged shot is lost
+            CancelWindup();
+        }
+        else if (fearT > 0f)
+        {
+            fearT -= dt;                          // feared: runs away from the hero, no attacks
+            CancelWindup();
+            vel = -dir * speed * 1.2f;
+            if (NearWall(pos, 0.9f)) vel = (new Vector2(-dir.y, dir.x) * strafeDir + OutOfWall(pos)).normalized * speed;
+        }
+        else switch (type)
         {
             case FoeType.Brute:
                 vel = dir * speed;
@@ -221,7 +248,7 @@ public class FoeController : MonoBehaviour
                     {
                         windingUp = false;
                         aimLine.enabled = false;
-                        BoltProjectile.Spawn(pos + lockedAim * (radius + 0.2f), lockedAim, 7f, 8f, null, 0.12f, false, new Color(0.5f, 0.9f, 0.5f), 0, 0f);
+                        BoltProjectile.Spawn(pos + lockedAim * (radius + 0.2f), lockedAim, 7f, 8f, null, 0.12f, false, new Color(0.5f, 0.9f, 0.5f), 0, 0f).SetSource(this);
                         shootT = 1.7f;
                         if (Random.value < 0.4f) strafeDir = -strafeDir;
                     }
@@ -264,7 +291,7 @@ public class FoeController : MonoBehaviour
                         float orbSpeed = 8f;
                         Vector2 predicted = hpos + hero.Velocity * (dist / orbSpeed);
                         Vector2 aim = (predicted - pos).normalized;
-                        BoltProjectile.Spawn(pos + aim * (radius + 0.2f), aim, orbSpeed, 14f, null, 0.22f, false, new Color(0.8f, 0.5f, 1f), 0, 0f);
+                        BoltProjectile.Spawn(pos + aim * (radius + 0.2f), aim, orbSpeed, 14f, null, 0.22f, false, new Color(0.8f, 0.5f, 1f), 0, 0f).SetSource(this);
                         shootT = 2.3f;
                     }
                 }
@@ -303,6 +330,9 @@ public class FoeController : MonoBehaviour
         else rb.linearVelocity = vel * (slowT > 0f ? 0.4f : 1f);
 
         if (flash > 0f) bodySr.color = Color.white;
+        else if (stunT > 0f) bodySr.color = frozenLook ? Color.Lerp(baseColor, new Color(0.6f, 0.9f, 1f), 0.75f)
+                                                        : Color.Lerp(baseColor, new Color(0.55f, 0.55f, 0.6f), 0.6f);
+        else if (fearT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(0.35f, 0.2f, 0.45f), 0.5f + 0.2f * Mathf.Sin(Time.time * 18f));
         else if (burnT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(1f, 0.5f, 0.2f), 0.45f + 0.15f * Mathf.Sin(Time.time * 20f));
         else if (slowT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(0.5f, 0.8f, 1f), 0.6f);
         else bodySr.color = baseColor;
@@ -352,6 +382,117 @@ public class FoeController : MonoBehaviour
         if (type == FoeType.Brute) push *= 0.5f;
         knockVel = dir.normalized * push;
         knockT = 0.12f;
+    }
+
+    // ---------------- control effects ----------------
+    // stun (frozen = shown as ice). The boss is only stunned half as long.
+    public void Stun(float t, bool frozen = false)
+    {
+        if (dead || t <= 0f) return;
+        if (type == FoeType.Boss) t *= 0.5f;
+        if (t > stunT) { stunT = t; frozenLook = frozen; }
+        knockT = 0f;
+    }
+
+    // fear: runs away from the hero. The boss isn't scared.
+    public void Fear(float t)
+    {
+        if (dead || t <= 0f || type == FoeType.Boss) return;
+        fearT = Mathf.Max(fearT, t);
+    }
+
+    public void Chill(float t) { if (!dead) slowT = Mathf.Max(slowT, t); }
+
+    // strength < 1 = a weak burn (Fire Curse spread). A weak burn never replaces a stronger one that's still going.
+    public void Ignite(float strength = 1f)
+    {
+        if (dead) return;
+        if (burnT > 0f && burnMult > strength) { burnT = CombatData.BurnTime; return; }
+        if (burnT <= 0f) burnTick = 0.5f;
+        burnMult = strength;
+        burnT = CombatData.BurnTime;
+    }
+
+    // ---------------- Curse ----------------
+    public void Curse(float time, bool fire, bool ice, float dps)
+    {
+        if (dead || time <= 0f) return;
+        if (curseT <= 0f) curseTick = 0.5f;
+        curseT = Mathf.Max(curseT, time);
+        curseDps = dps;
+        curseFire = fire;
+        curseIce = ice;
+        if (ice) Stun(1f, true);          // Ice: frozen stiff with fear
+        if (curseMark == null)
+            curseMark = SpriteFactory.Make("CurseMark", SpriteFactory.Skull, CombatData.SoulColor, Vector2.one * 0.42f, 12, transform)
+                                     .GetComponent<SpriteRenderer>();
+        HudView.Float(transform.position + Vector3.up * (radius + 0.9f), ice ? "CURSED  +50%" : "CURSED  +25%", CombatData.SoulColor);
+    }
+
+    // returns true if the curse's damage over time killed this enemy
+    bool UpdateCurse(float dt)
+    {
+        if (curseMark == null) return false;
+        if (curseT > 0f) curseT -= dt;
+        curseMark.enabled = curseT > 0f;
+        if (curseT <= 0f) return false;
+
+        // damage over time (not boosted by the curse itself, doesn't spread through Soul Link)
+        curseTick -= dt;
+        if (curseTick <= 0f && curseDps > 0f && invuln <= 0f)
+        {
+            curseTick = 0.5f;
+            float tick = curseDps * 0.5f;
+            HudView.Float(transform.position + Vector3.up * (radius + 0.3f), Mathf.RoundToInt(tick).ToString(), CombatData.SoulColor);
+            if (ApplyDamage(tick)) return true;
+        }
+
+        // a pixel skull bobbing above the head, colored by the curse
+        curseMark.transform.localPosition = new Vector3(0f, radius + 0.5f + 0.06f * Mathf.Sin(Time.time * 4f), 0f);
+        Color c = curseFire ? CombatData.AttrColor(Attr.Fire) : curseIce ? CombatData.AttrColor(Attr.Frozen) : CombatData.SoulColor;
+        c.a = Mathf.Clamp01(curseT) * 0.9f;
+        curseMark.color = c;
+
+        // Fire: enemies it touches catch a weak burn (25%). Only the cursed one spreads it.
+        if (curseFire)
+        {
+            Vector2 p = transform.position;
+            foreach (FoeController f in All)
+            {
+                if (f == null || f == this || f.dead) continue;
+                if (Vector2.Distance(p, f.transform.position) <= radius + f.radius + 0.15f) f.Ignite(FireSpread);
+            }
+        }
+        return false;
+    }
+
+    // when a cursed enemy dies, the curse (with its time left) jumps to the nearest enemy
+    void PassCurse()
+    {
+        if (curseT <= 0f) return;
+        FoeController best = null;
+        float bd = float.MaxValue;
+        Vector2 p = transform.position;
+        foreach (FoeController f in All)
+        {
+            if (f == null || f == this || f.dead) continue;
+            float d = Vector2.Distance(p, f.transform.position);
+            if (d < bd) { bd = d; best = f; }
+        }
+        if (best == null) return;
+        FadeSprite.Spawn((p + (Vector2)best.transform.position) / 2f, new Vector2(Mathf.Max(0.3f, bd), 0.12f),
+                         new Color(CombatData.SoulColor.r, CombatData.SoulColor.g, CombatData.SoulColor.b, 0.7f), 0.3f, false,
+                         Mathf.Atan2(best.transform.position.y - p.y, best.transform.position.x - p.x) * Mathf.Rad2Deg);
+        best.Curse(curseT, curseFire, curseIce, curseDps);
+    }
+
+    void CancelWindup()
+    {
+        if (!windingUp) return;
+        windingUp = false;
+        if (aimLine != null) aimLine.enabled = false;
+        if (castRing != null) castRing.enabled = false;
+        shootT = Mathf.Max(shootT, 0.8f);
     }
 
     // ---------------- Soul Link ----------------
@@ -452,7 +593,7 @@ public class FoeController : MonoBehaviour
     {
         if (contactCd <= 0f && dist < radius + 0.55f)
         {
-            hero.Hit(dmg, pos);
+            hero.Hit(dmg, pos, this);
             contactCd = cooldown;
         }
     }
@@ -465,7 +606,7 @@ public class FoeController : MonoBehaviour
         {
             float a = (off + i * 360f / n) * Mathf.Deg2Rad;
             Vector2 d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-            BoltProjectile.Spawn(pos + d * (radius + 0.2f), d, 5f, 8f, null, 0.18f, false, new Color(1f, 0.4f, 0.25f), 0, 0f);
+            BoltProjectile.Spawn(pos + d * (radius + 0.2f), d, 5f, 8f, null, 0.18f, false, new Color(1f, 0.4f, 0.25f), 0, 0f).SetSource(this);
         }
     }
 
@@ -489,6 +630,7 @@ public class FoeController : MonoBehaviour
         if (attrs.Count == 0) mult = 1f;
 
         float final = dmg * mult;
+        if (curseT > 0f) final *= 1f + (curseIce ? IceCurseBonus : CurseBonus);
         flash = 0.08f;
 
         if (mult >= 1.9f) HudView.Float(above, "WEAK! " + Mathf.RoundToInt(final), new Color(1f, 0.85f, 0.2f));
@@ -506,7 +648,7 @@ public class FoeController : MonoBehaviour
 
         // element special effects
         if (attrs.Contains(Attr.Frozen)) slowT = CombatData.SlowTime;                    // Frozen = slows the target
-        if (attrs.Contains(Attr.Fire)) { if (burnT <= 0f) burnTick = 0.5f; burnT = CombatData.BurnTime; }   // Fire = burns
+        if (attrs.Contains(Attr.Fire)) Ignite();   // Fire = burns
 
         ShareLinkedDamage(final);
         ApplyDamage(final);
@@ -521,6 +663,8 @@ public class FoeController : MonoBehaviour
         if (hp <= 0f)
         {
             dead = true;
+            if (hero != null) hero.OnFoeKilled(this);       // Soul Banner: souls + ice thralls
+            PassCurse();
             FadeSprite.Spawn(transform.position, Vector2.one * radius * 2.4f, new Color(baseColor.r, baseColor.g, baseColor.b, 0.7f), 0.35f, true);
             RoomDirector.Instance.FoeDied(this);
             Destroy(gameObject);

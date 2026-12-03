@@ -15,7 +15,7 @@ using UnityEngine;
 //  In game: Left / Right = switch weapon, Up / Down = switch element (none / Ignite / Chill).
 // ---------------------------------------------------------------------------
 
-public enum Attr { Slash, Puncture, Fire, Frozen }               // attack attributes (used to hit weaknesses)
+public enum Attr { Slash, Puncture, Fire, Frozen, Impact }       // attack attributes (used to hit weaknesses). Impact = blunt (hammer, explosions)
 public enum FnKind
 {
     Arc, Thrust, Projectile, Volley, Boomerang, Rain,
@@ -23,7 +23,16 @@ public enum FnKind
     Beam,       // channeled beam on one target, ramps up while it stays on it (Staff)
     Chant,      // magic circle under the target, bursts after a short delay (Tome)
     Barrage,    // orbs gather around the hero, then all fly at enemies at once (Tome)
-    Link        // chains the target to nearby enemies: they bleed over time and share damage (Tome)
+    Link,       // chains the target to nearby enemies: they bleed over time and share damage (Tome)
+    Shockwave,  // ring that spreads out from the hero, stuns what it passes (Hammer)
+    RockSpike,  // spike under the target, stuns, leaves a pillar that blocks enemy shots (Hammer)
+    Homerun,    // bouncing ball the hero keeps hitting back; combo builds damage (Hammer)
+    Revolver,   // 6 quick shots then a reload; the 6th shot crits (Firearms)
+    Bomb,       // thrown bomb, explodes after a short fuse (Firearms)
+    Bomber,     // a row of explosions from the hero toward the target (Firearms)
+    Drain,      // soul tether: damage over time, half of it becomes a shield (Soul Banner)
+    Soldiers,   // summons ghost soldiers that chase enemies (Soul Banner)
+    Curse       // curses an enemy: it takes more damage; the curse jumps on death (Soul Banner)
 }
 public enum ShotLook { Orb, Arrow, Knife, Crescent, Axe }        // how a projectile looks
 public enum HeroAbility { Dash, Surge, Blink }                   // character abilities
@@ -56,11 +65,14 @@ public class FunctionDef
     public float dot;         // Link: damage per second each chained enemy takes while the chain lasts
     public float splash;      // Projectile: on hit, bursts for this fraction of the hit's damage on nearby enemies (Arcane Orb)
     public float splashRadius;
+    public float stun;        // Shockwave / RockSpike: seconds the enemies hit are stunned
+    public float crack;       // RockSpike: damage to enemies the crack runs past (they're also slowed)
+    public float flight;      // Bomb: seconds the bomb is in the air
     public bool arcane;       // Sorcerer attacks: no attribute (never resisted, never a weakness), purple when no element
     public List<Attr> attrs = new List<Attr>();
     public int element = -1;  // -1 = no element, otherwise index into CombatData.ElementNames
 
-    public bool IsMelee { get { return kind == FnKind.Arc || kind == FnKind.Thrust || kind == FnKind.Deflect; } }
+    public bool IsMelee { get { return kind == FnKind.Arc || kind == FnKind.Thrust || kind == FnKind.Deflect || kind == FnKind.Shockwave; } }
 
     // the distance at which the hero starts attacking an enemy
     public float EngageRange { get { return IsMelee ? reach : range; } }
@@ -136,7 +148,8 @@ public static class CombatData
     }
 
     // Weapon ids (index into Weapons)
-    public const int Sword = 0, Axe = 1, Dagger = 2, Bow = 3, Staff = 4, Tome = 5;
+    public const int Sword = 0, Axe = 1, Dagger = 2, Bow = 3, Staff = 4, Tome = 5, Hammer = 6, Firearms = 7, SoulBanner = 8;
+    public static readonly Color SoulColor = new Color(0.55f, 1f, 0.85f);  // Soul Banner color when no element is on
 
     public static readonly Color Arcane = new Color(0.75f, 0.45f, 1f);   // Sorcerer color when no element is on
 
@@ -253,6 +266,84 @@ public static class CombatData
                     kind = FnKind.Link, damage = 5f, dot = 6f, duration = 5f, range = 8f, cooldown = 4f, links = 2, arcane = true
                 }
             }
+        },
+        // ---------- Hammer (Vanguard): blunt control - stuns and pillars ----------
+        new WeaponDef
+        {
+            name = "Hammer",
+            blurb = "SHOCKWAVE: slam the ground, a ring spreads around you and stuns.\nActions to learn: Rock Spike (stun + pillar) / Homerun (bouncing ball combo)",
+            actions = new[]
+            {
+                new FunctionDef
+                {
+                    name = "Shockwave", desc = "A ring spreads out around you (radius 2.8) and stuns everything it passes for 0.3s",
+                    kind = FnKind.Shockwave, damage = 26f, reach = 2.8f, cooldown = 1.2f, stun = 0.3f,
+                    attrs = new List<Attr> { Attr.Impact }
+                },
+                new FunctionDef
+                {
+                    name = "Rock Spike", desc = "A crack runs to the enemy (10 dmg + slow), then a pillar bursts up in front of it: stuns 0.5s and blocks shots for 3s (max 2)",
+                    kind = FnKind.RockSpike, damage = 20f, crack = 10f, range = 6f, aoe = 0.8f, cooldown = 1.4f, stun = 0.5f, duration = 3f,
+                    attrs = new List<Attr> { Attr.Impact }
+                },
+                new FunctionDef
+                {
+                    name = "Homerun", desc = "Bat a stone ball around the room - each catch in a row adds +15% damage (max +75%). Miss it and the combo resets",
+                    kind = FnKind.Homerun, damage = 10f, speed = 9f, range = 8f, radius = 0.3f, cooldown = 1.5f, count = 6, duration = 5f,
+                    attrs = new List<Attr> { Attr.Impact }
+                }
+            }
+        },
+        // ---------- Firearms (Ember): gunpowder ----------
+        new WeaponDef
+        {
+            name = "Firearms",
+            blurb = "REVOLVER: 6 quick shots, the 6th crits (x2), then a reload.\nActions to learn: Explode (bomb) / Bomber (a row of explosions)",
+            actions = new[]
+            {
+                new FunctionDef
+                {
+                    name = "Revolver", desc = "6 quick shots (the 6th does x2), then a 1.2s reload + 0.3s to cock the hammer. Surge speeds up the reload too",
+                    kind = FnKind.Revolver, look = ShotLook.Orb, damage = 6f, speed = 16f, range = 7f, radius = 0.09f,
+                    count = 6, cooldown = 0.15f, duration = 1.2f, attrs = new List<Attr> { Attr.Puncture }
+                },
+                new FunctionDef
+                {
+                    name = "Explode", desc = "Throws a bomb where the enemy is going; it lands, then blows up (radius 1.5)",
+                    kind = FnKind.Bomb, damage = 18f, range = 7f, aoe = 1.5f, flight = 0.6f, delay = 0.35f, cooldown = 1.2f,
+                    attrs = new List<Attr> { Attr.Impact }
+                },
+                new FunctionDef
+                {
+                    name = "Bomber", desc = "A plane's shadow, then 5 explosions in a row from you toward the enemy",
+                    kind = FnKind.Bomber, damage = 12f, range = 7f, aoe = 1.1f, delay = 0.5f, tick = 0.12f, spread = 1.2f, count = 5,
+                    cooldown = 2.5f, attrs = new List<Attr> { Attr.Impact }
+                }
+            }
+        },
+        // ---------- Soul Banner (Sorcerer): souls - kills charge it ----------
+        new WeaponDef
+        {
+            name = "Soul Banner",
+            blurb = "Kills while holding it give SOULS (max 5, they circle you): each makes the banner stronger; E releases them (Soul Burst). Enemies that get too close are scared off. SOUL DRAIN: tether, 12/s, 40% becomes a shield.\nActions to learn: Spirit Soldiers / Curse",
+            actions = new[]
+            {
+                new FunctionDef
+                {
+                    name = "Soul Drain", desc = "Tether drains 12/s (+8% per soul); 40% becomes a shield (max 20 +10 per soul). Fire: the shield burns attackers. Ice: 2s on one enemy freezes it",
+                    kind = FnKind.Drain, damage = 12f, tick = 0.25f, range = 6f, cooldown = 0.25f, arcane = true
+                },
+                new FunctionDef
+                {
+                    name = "Spirit Soldiers", desc = "A ghost every 2s chases enemies (5 dmg / 0.5s, 5s). Max 3, +1 per 2 souls; +8% damage per soul. Fire: they explode. Ice: kills raise ice thralls",
+                    kind = FnKind.Soldiers, damage = 5f, speed = 4.5f, range = 8f, cooldown = 2f, duration = 5f, count = 3, arcane = true
+                },
+                new FunctionDef
+                {
+                    name = "Curse", desc = "Curses an enemy for 4s (+0.6s per soul): 4 dmg/s and +25% damage taken; jumps when it dies. Fire: spreads a weak burn. Ice: roots 1s, +50%",
+                    kind = FnKind.Curse, damage = 6f, dot = 4f, range = 7f, cooldown = 2.5f, duration = 4f, arcane = true
+                }
+            }
         }
     };
 
@@ -263,25 +354,25 @@ public static class CombatData
         new CharacterDef
         {
             name = "Vanguard",
-            blurb = "Weapons: Sword / Axe\nAbility: Dash (2 charges that refill).\nDash, then a melee hit = Dash Slash.",
+            blurb = "Weapons: Sword / Axe / Hammer\nAbility: Dash (2 charges that refill).\nDash, then a melee hit = Dash Slash.",
             color = new Color(0.30f, 0.65f, 1f),
-            weapons = new[] { Sword, Axe },
+            weapons = new[] { Sword, Axe, Hammer },
             ability = HeroAbility.Dash
         },
         new CharacterDef
         {
             name = "Ember",
-            blurb = "Weapons: Bow / Dagger\nAbility: Surge (4s of much faster attacks,\nthen a long cooldown).",
+            blurb = "Weapons: Bow / Dagger / Firearms\nAbility: Surge (4s of much faster attacks,\nthen a long cooldown).",
             color = new Color(1f, 0.55f, 0.20f),
-            weapons = new[] { Bow, Dagger },
+            weapons = new[] { Bow, Dagger, Firearms },
             ability = HeroAbility.Surge
         },
         new CharacterDef
         {
             name = "Sorcerer",
-            blurb = "Weapons: Staff / Tome\nAbility: Blink (teleport a short way, 3s cooldown).\nMagic has no attribute: add elements to hit weaknesses.",
+            blurb = "Weapons: Staff / Tome / Soul Banner\nAbility: Blink (teleport a short way, 3s cooldown).\nMagic has no attribute: add elements to hit weaknesses.",
             color = Arcane,
-            weapons = new[] { Staff, Tome },
+            weapons = new[] { Staff, Tome, SoulBanner },
             ability = HeroAbility.Blink
         }
     };
@@ -293,6 +384,7 @@ public static class CombatData
             case Attr.Slash: return new Color(0.85f, 0.95f, 1f);
             case Attr.Puncture: return new Color(0.50f, 0.88f, 0.55f);
             case Attr.Fire: return new Color(1f, 0.60f, 0.24f);
+            case Attr.Impact: return new Color(0.85f, 0.70f, 0.50f);
             default: return new Color(0.56f, 0.83f, 1f);
         }
     }
@@ -304,6 +396,7 @@ public static class CombatData
             case Attr.Slash: return "d9f2ff";
             case Attr.Puncture: return "80e08c";
             case Attr.Fire: return "ff9a3d";
+            case Attr.Impact: return "d9b380";
             default: return "8fd4ff";
         }
     }
@@ -329,9 +422,17 @@ public static class CombatData
                    : f.kind == FnKind.Rain ? Mathf.RoundToInt(f.duration / f.tick) + "x" + f.damage.ToString("0")   // ticks x damage
                    : f.kind == FnKind.Beam ? (f.damage / f.tick).ToString("0") + "-" + (3f * f.damage / f.tick).ToString("0") + "/s"
                    : f.kind == FnKind.Link ? f.damage.ToString("0") + " + " + f.dot.ToString("0") + "/s"
+                   : f.kind == FnKind.Revolver ? f.count + "x" + f.damage.ToString("0") + " (last x2)"
+                   : f.kind == FnKind.Bomber ? f.count + "x" + f.damage.ToString("0")
+ 
+                   : f.kind == FnKind.Drain ? f.damage.ToString("0") + "/s"
+ 
+                   : f.kind == FnKind.Curse ? f.damage.ToString("0") + " + " + f.dot.ToString("0") + "/s"
+                   : f.kind == FnKind.Homerun ? f.damage.ToString("0") + " +15%/catch"
                    : f.damage.ToString("0");
         string second;
-        if (f.kind == FnKind.Rain || f.kind == FnKind.Chant) second = "AOE " + f.aoe.ToString("0.#");
+        if (f.kind == FnKind.Rain || f.kind == FnKind.Chant || f.kind == FnKind.Bomb || f.kind == FnKind.Bomber) second = "AOE " + f.aoe.ToString("0.#");
+        else if (f.kind == FnKind.Shockwave) second = "RADIUS " + f.reach.ToString("0.#");
         else if (f.IsMelee) second = "RCH " + f.reach.ToString("0.#");
         else second = "RNG " + f.range.ToString("0.#");
         return "DMG " + dmg + " · " + second + " · CD " + f.cooldown.ToString("0.0#") + "s";
