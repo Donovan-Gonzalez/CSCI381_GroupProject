@@ -37,6 +37,17 @@ public class FoeController : MonoBehaviour
     SpriteRenderer aimLine;         // Archer telegraph (feedback #15)
     SpriteRenderer castRing;        // Mage telegraph: magic circle under its feet while it charges (feedback #15)
 
+    // Soul Link (Sorcerer Tome): linked enemies take a share of each other's damage
+    public const float LinkShare = 0.25f;     // share of the damage that spreads to the other chained enemies
+    public const float LinkRadius = 3.5f;
+    static int nextLinkGroup = 1;
+    static bool sharingDamage;      // stops shared damage from being shared again (no chain reaction)
+    int linkGroup;
+    float linkT;
+    FoeController linkAnchor;       // the enemy the chain was cast on; the others draw their chain to it
+    SpriteRenderer linkLine;
+    float linkDps, linkTick;        // damage over time while chained
+
     const float ArcherWindup = 0.35f;
     const float MageWindup = 0.9f;
 
@@ -162,6 +173,7 @@ public class FoeController : MonoBehaviour
 
         float dt = Time.deltaTime;
         if (slowT > 0f) slowT -= dt;
+        if (UpdateLink(dt)) return;     // the chain's damage over time killed it
         if (burnT > 0f)
         {
             burnT -= dt;
@@ -342,6 +354,100 @@ public class FoeController : MonoBehaviour
         knockT = 0.12f;
     }
 
+    // ---------------- Soul Link ----------------
+    // chains `center` with up to `extra` of the nearest other enemies (within LinkRadius) for `time` seconds.
+    // Each one first takes `hit` (with the attack's attributes / element), then bleeds `dps` until the chain ends.
+    public static void LinkAround(FoeController center, int extra, float time, float dps, float hit, List<Attr> attrs)
+    {
+        if (center == null || center.dead) return;
+        int g = nextLinkGroup++;
+
+        List<FoeController> others = new List<FoeController>();
+        Vector2 c = center.transform.position;
+        foreach (FoeController f in All)
+        {
+            if (f == null || f == center || f.dead) continue;
+            if (Vector2.Distance(c, f.transform.position) <= LinkRadius + f.radius) others.Add(f);
+        }
+        others.Sort((a, b) => Vector2.Distance(c, a.transform.position).CompareTo(Vector2.Distance(c, b.transform.position)));
+        if (others.Count > extra) others.RemoveRange(extra, others.Count - extra);
+
+        // the opening hit doesn't spread (sharingDamage on), then the chain goes on
+        sharingDamage = true;
+        center.Damage(hit, attrs);
+        foreach (FoeController f in others) f.Damage(hit, attrs);
+        sharingDamage = false;
+
+        if (!center.dead) center.SetLink(g, center, time, dps);
+        foreach (FoeController f in others) if (!f.dead) f.SetLink(g, center, time, dps);
+
+        HudView.Float(c + Vector2.up * (center.radius + 0.9f), others.Count > 0 ? "LINKED x" + (Mathf.Min(others.Count, extra) + 1) : "LINKED",
+                      CombatData.Arcane);
+    }
+
+    void SetLink(int group, FoeController anchor, float time, float dps)
+    {
+        linkGroup = group;
+        linkT = time;
+        linkAnchor = anchor;
+        linkDps = dps;
+        linkTick = 0.5f;
+        if (linkLine == null)
+            linkLine = SpriteFactory.Make("LinkLine", SpriteFactory.Square, CombatData.Arcane, new Vector2(1f, 0.14f), 9, transform)
+                                    .GetComponent<SpriteRenderer>();
+    }
+
+    public bool IsLinked { get { return linkT > 0f; } }
+
+    // ticks the chain's damage over time and draws the chain; returns true if this enemy died
+    bool UpdateLink(float dt)
+    {
+        if (linkT > 0f)
+        {
+            linkT -= dt;
+            linkTick -= dt;
+            if (linkTick <= 0f && linkDps > 0f && invuln <= 0f)
+            {
+                linkTick = 0.5f;
+                float tick = linkDps * 0.5f;
+                HudView.Float(transform.position + Vector3.up * (radius + 0.3f), Mathf.RoundToInt(tick).ToString(), CombatData.Arcane);
+                if (ApplyDamage(tick)) return true;      // bleeding doesn't spread to the others
+            }
+        }
+        if (linkLine == null) return false;
+
+        bool show = linkT > 0f && linkAnchor != null && linkAnchor != this && !linkAnchor.dead
+                    && linkAnchor.linkGroup == linkGroup && linkAnchor.linkT > 0f;
+        linkLine.enabled = show;
+        if (!show) return false;
+
+        Vector2 to = (Vector2)linkAnchor.transform.position - (Vector2)transform.position;
+        linkLine.transform.localPosition = (Vector3)(to / 2f);
+        linkLine.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(to.y, to.x) * Mathf.Rad2Deg);
+        linkLine.transform.localScale = new Vector3(to.magnitude, 0.14f, 1f);
+        Color lc = CombatData.Arcane;
+        lc.a = (0.7f + 0.25f * Mathf.Sin(Time.time * 10f)) * Mathf.Clamp01(linkT);   // pulses; fades out in the last second
+        linkLine.color = lc;
+        return false;
+    }
+
+    // every other enemy in this one's link group takes LinkShare of the damage (no attributes, can't chain)
+    void ShareLinkedDamage(float final)
+    {
+        if (sharingDamage || linkT <= 0f || final <= 0f) return;
+        sharingDamage = true;
+        foreach (FoeController f in new List<FoeController>(All))
+        {
+            if (f == null || f == this || f.dead || f.linkT <= 0f || f.linkGroup != linkGroup) continue;
+            if (f.invuln > 0f) continue;
+            float share = final * LinkShare;
+            HudView.Float(f.transform.position + Vector3.up * (f.radius + 0.5f), Mathf.RoundToInt(share).ToString(), CombatData.Arcane);
+            f.flash = 0.06f;
+            f.ApplyDamage(share);
+        }
+        sharingDamage = false;
+    }
+
     void TryContact(Vector2 pos, float dist, float dmg, float cooldown)
     {
         if (contactCd <= 0f && dist < radius + 0.55f)
@@ -402,6 +508,7 @@ public class FoeController : MonoBehaviour
         if (attrs.Contains(Attr.Frozen)) slowT = CombatData.SlowTime;                    // Frozen = slows the target
         if (attrs.Contains(Attr.Fire)) { if (burnT <= 0f) burnTick = 0.5f; burnT = CombatData.BurnTime; }   // Fire = burns
 
+        ShareLinkedDamage(final);
         ApplyDamage(final);
     }
 

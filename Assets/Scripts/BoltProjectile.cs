@@ -26,6 +26,17 @@ public class BoltProjectile : MonoBehaviour
     float speed;
     Transform owner;
 
+    // Sorcerer extras
+    public bool Friendly { get { return friendly; } }
+    float growth;                 // Arcane Orb: damage multiplier reached after flying `growDist` (0 = off)
+    float growDist;
+    float flown;                  // distance flown so far
+    Vector3 baseScale;
+    FoeController homing;         // Arcane Barrage: steers toward this enemy
+    float splash;                 // Arcane Orb: on hit, nearby enemies take this fraction of the hit's damage
+    float splashRadius;
+    Color splashColor;
+
     // Old signature, still used by enemies: a round orb.
     public static void Spawn(Vector2 pos, Vector2 dir, float speed, float damage, List<Attr> attrs, float radius,
                              bool friendly, Color color, int pierce, float aoe)
@@ -84,7 +95,58 @@ public class BoltProjectile : MonoBehaviour
         b.spin = (look == ShotLook.Axe);
 
         rb.linearVelocity = dir * speed;
+        b.baseScale = vis.transform.localScale;
         return b;
+    }
+
+    // Arcane Orb: hits harder the farther it flies (x1 at the hero, x`maxMult` after `dist`)
+    public void SetGrowth(float maxMult, float dist)
+    {
+        growth = maxMult;
+        growDist = Mathf.Max(0.1f, dist);
+    }
+
+    // Arcane Barrage: steer toward an enemy
+    public void SetHoming(FoeController target) { homing = target; }
+
+    // Arcane Orb: burst on hit, nearby enemies take `fraction` of the damage
+    public void SetSplash(float fraction, float radius, Color color)
+    {
+        splash = fraction;
+        splashRadius = radius;
+        splashColor = color;
+    }
+
+    // Staff Deflect: an enemy shot becomes the hero's, flying the other way.
+    // With a target it aims where that enemy will be when the shot arrives (like the Mage's orbs).
+    public void Reflect(Vector2 dir, FoeController target, float newDamage, List<Attr> newAttrs, Color color)
+    {
+        friendly = true;
+        damage = newDamage;
+        attrs = newAttrs != null ? new List<Attr>(newAttrs) : new List<Attr>();
+        alreadyHit.Clear();
+        life = 3f;
+        speed = Mathf.Max(speed, 8f) * 1.5f;    // comes back faster than it came in (8 -> 12)
+        if (target != null && !target.IsDead)
+        {
+            Vector2 p = transform.position;
+            Vector2 tp = target.transform.position;
+            Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
+            Vector2 tv = trb != null ? trb.linearVelocity : Vector2.zero;
+            dir = tp + tv * (Vector2.Distance(p, tp) / speed) - p;     // lead the target
+        }
+        dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector2.right;
+        rb.linearVelocity = dir * speed;
+        gameObject.name = "HeroShot";
+        SpriteRenderer sr = visual != null ? visual.GetComponent<SpriteRenderer>() : null;
+        if (sr != null) sr.color = color;
+    }
+
+    float CurrentDamage()
+    {
+        if (growth <= 1f) return damage;
+        float k = Mathf.Clamp01(flown / growDist);
+        return damage * (1f + (growth - 1f) * k);
     }
 
     public static void SpawnBoomerang(Vector2 pos, Vector2 dir, float speed, float damage, List<Attr> attrs, float radius,
@@ -103,6 +165,17 @@ public class BoltProjectile : MonoBehaviour
         float dt = Time.deltaTime;
 
         if (spin && visual != null) visual.Rotate(0f, 0f, -900f * dt);
+
+        flown += speed * dt;
+        if (growth > 1f && visual != null)      // the orb swells as it gets stronger
+            visual.localScale = baseScale * (1f + 0.6f * Mathf.Clamp01(flown / growDist));
+
+        if (homing != null && !homing.IsDead)   // turn toward the target (limited turn rate, so it curves)
+        {
+            Vector2 v = rb.linearVelocity;
+            Vector2 want = ((Vector2)homing.transform.position - (Vector2)transform.position).normalized * speed;
+            rb.linearVelocity = Vector2.Lerp(v, want, Mathf.Clamp01(dt * 7f)).normalized * speed;
+        }
 
         if (boomerang)
         {
@@ -150,7 +223,9 @@ public class BoltProjectile : MonoBehaviour
                     return;
                 }
 
-                foe.Damage(damage, attrs);
+                float dmg = CurrentDamage();
+                foe.Damage(dmg, attrs);
+                if (splash > 0f) Splash(foe, dmg);
                 if (pierce > 0) pierce--;
                 else Destroy(gameObject);
             }
@@ -173,6 +248,19 @@ public class BoltProjectile : MonoBehaviour
                 Destroy(gameObject);      // hit a wall
             }
         }
+    }
+
+    // small burst around the enemy that was hit (that enemy already took the full hit)
+    void Splash(FoeController hit, float dmg)
+    {
+        Vector2 p = transform.position;
+        foreach (FoeController f in new List<FoeController>(FoeController.All))
+        {
+            if (f == null || f == hit || f.IsDead) continue;
+            if (Vector2.Distance(p, f.transform.position) <= splashRadius + f.radius) f.Damage(dmg * splash, attrs);
+        }
+        Color c = splashColor; c.a = 0.55f;
+        FadeSprite.Spawn(p, Vector2.one * splashRadius * 2f, c, 0.25f, true);
     }
 
     void Explode()
