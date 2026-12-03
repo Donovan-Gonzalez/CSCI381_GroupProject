@@ -38,6 +38,7 @@ public class HeroController : MonoBehaviour
 
     public float maxHp = 100f;
     public float moveSpeed = 5.5f;
+    public const float SurgeRate = 1.5f;   // attack-speed multiplier while Surge is active (was 1.7, feedback #2)
 
     public float hp;
     public HeroAbility ability;
@@ -221,7 +222,7 @@ public class HeroController : MonoBehaviour
         float dt = Time.deltaTime;
 
         // ----- timers -----
-        cd -= dt * (SurgeLeft > 0f ? 1.7f : 1f);
+        cd -= dt * (SurgeLeft > 0f ? SurgeRate : 1f);
         if (invuln > 0f) invuln -= dt;
         if (flash > 0f) flash -= dt;
         SinceDash += dt;
@@ -248,7 +249,8 @@ public class HeroController : MonoBehaviour
         Vector2 move = Move.ReadValue<Vector2>();
         if (move.sqrMagnitude > 1f) move.Normalize();
 
-        if (Ability.WasPressedThisFrame()) UseAbility(move);
+        // the frame a reward screen closes, its confirm key (Space) must not also fire the ability (feedback #1)
+        if (Ability.WasPressedThisFrame() && Time.frameCount > RoomDirector.ResumeFrame) UseAbility(move);
 
         if (dashT > 0f)
         {
@@ -387,7 +389,8 @@ public class HeroController : MonoBehaviour
             Vector2 to = (Vector2)foe.transform.position - pos;
             if (to.magnitude > f.reach + foe.radius) continue;
             if (f.arc < 360f && Vector2.Angle(Face, to) > f.arc * 0.5f) continue;
-            foe.Damage(f.damage, f.attrs);
+            foe.Damage(f.damage, f.attrs, true);
+            if (f.knockback > 0f) foe.Knockback(to, f.knockback);
         }
 
         // blade sweep from one side of the fan to the other; consecutive swings alternate direction
@@ -410,7 +413,8 @@ public class HeroController : MonoBehaviour
             float side = Mathf.Abs(Face.x * rel.y - Face.y * rel.x);
             if (along < -foe.radius || along > f.reach + foe.radius) continue;
             if (side > f.width + foe.radius) continue;
-            foe.Damage(f.damage, f.attrs);
+            foe.Damage(f.damage, f.attrs, true);
+            if (f.knockback > 0f) foe.Knockback(Face, f.knockback);
         }
 
         // sharp spike shooting out from the hero toward the target (wide at the base, needle tip at full reach)

@@ -41,6 +41,7 @@ public class FunctionDef
     public float spread;      // Volley: degrees between projectiles
     public float duration;    // Rain: how long the zone lasts (seconds)
     public float tick;        // Rain: seconds between damage ticks
+    public float knockback;   // melee: push speed applied to enemies that are hit (0 = none; heavy weapons only)
     public List<Attr> attrs = new List<Attr>();
     public int element = -1;  // -1 = no element, otherwise index into CombatData.ElementNames
 
@@ -100,6 +101,13 @@ public static class CombatData
         return f;
     }
 
+    // heavy hits push enemies back a little (feedback #10: only heavy attacks knock back)
+    static FunctionDef Knock(FunctionDef f, float push)
+    {
+        f.knockback = push;
+        return f;
+    }
+
     static FunctionDef ShotFn(string name, string desc, ShotLook look, float dmg, float speed, float range, float radius,
                               int pierce, float cd, params Attr[] a)
     {
@@ -136,8 +144,8 @@ public static class CombatData
             blurb = "Slow, heavy SWING that hits a wide fan.\nActions to learn: Spin (full circle) / Axe Throw (comes back)",
             actions = new[]
             {
-                ArcFn("Swing", "Wide, heavy chop in front of you", 22f, 2.1f, 150f, 0.95f, Attr.Slash),
-                ArcFn("Spin", "Spin attack that hits everything around you", 18f, 2.2f, 360f, 1.05f, Attr.Slash),
+                Knock(ArcFn("Swing", "Wide, heavy chop in front of you - knocks enemies back", 22f, 2.1f, 150f, 0.95f, Attr.Slash), 5f),
+                Knock(ArcFn("Spin", "Spin attack that hits everything around you - knocks enemies back", 18f, 2.2f, 360f, 1.05f, Attr.Slash), 4f),
                 new FunctionDef
                 {
                     name = "Axe Throw", desc = "Thrown axe that flies out and returns to you", kind = FnKind.Boomerang,
@@ -153,7 +161,7 @@ public static class CombatData
             blurb = "Very fast, short-range SWING (small fan).\nActions to learn: Stab (straight thrust) / Knife Throw (ranged)",
             actions = new[]
             {
-                ArcFn("Swing", "Quick, short slash in front of you", 7f, 1.35f, 100f, 0.22f, Attr.Slash),
+                ArcFn("Swing", "Quick, short slash in front of you", 6.5f, 1.7f, 100f, 0.22f, Attr.Slash),
                 ThrustFn("Stab", "Quick straight stab that pierces a short line", 8f, 2.0f, 0.25f, 0.22f, Attr.Puncture),
                 ShotFn("Knife Throw", "Throws a fast knife at range", ShotLook.Knife, 7f, 15f, 8f, 0.12f, 0, 0.32f, Attr.Puncture)
             }
@@ -165,12 +173,12 @@ public static class CombatData
             blurb = "Medium-speed single SHOT with high damage.\nActions to learn: Triple Shot (fan of 3) / Arrow Rain (area)",
             actions = new[]
             {
-                ShotFn("Shot", "One arrow, high single-target damage", ShotLook.Arrow, 16f, 14f, 10f, 0.12f, 0, 0.6f, Attr.Puncture),
+                ShotFn("Shot", "One arrow, high single-target damage", ShotLook.Arrow, 12f, 14f, 8f, 0.12f, 0, 0.75f, Attr.Puncture),
                 new FunctionDef
                 {
                     name = "Triple Shot", desc = "Three arrows in a fan - damage is spread out", kind = FnKind.Volley,
-                    look = ShotLook.Arrow, damage = 7f, speed = 13f, range = 9f, radius = 0.12f, count = 3, spread = 14f,
-                    cooldown = 0.7f, attrs = new List<Attr> { Attr.Puncture }
+                    look = ShotLook.Arrow, damage = 6f, speed = 13f, range = 8f, radius = 0.12f, count = 3, spread = 14f,
+                    cooldown = 0.85f, attrs = new List<Attr> { Attr.Puncture }
                 },
                 new FunctionDef
                 {

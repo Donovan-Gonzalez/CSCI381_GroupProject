@@ -32,6 +32,13 @@ public class FoeController : MonoBehaviour
     float strafeDir = 1f;
     bool dead;
     bool windingUp;
+    Vector2 lockedAim;              // Archer: direction locked in when the wind-up starts (shown by the aim line)
+    Vector2 knockVel; float knockT; // short push from heavy melee hits (feedback #10)
+    SpriteRenderer aimLine;         // Archer telegraph (feedback #15)
+    SpriteRenderer castRing;        // Mage telegraph: magic circle under its feet while it charges (feedback #15)
+
+    const float ArcherWindup = 0.35f;
+    const float MageWindup = 0.9f;
 
     void OnEnable() { All.Add(this); }
     void OnDisable() { All.Remove(this); }
@@ -66,6 +73,10 @@ public class FoeController : MonoBehaviour
         rb.freezeRotation = true;
         CircleCollider2D col = gameObject.AddComponent<CircleCollider2D>();
 
+        // feedback #16: enemies don't physically push the hero around (contact damage still works, like Soul Knight)
+        Collider2D heroCol = target != null ? target.GetComponent<Collider2D>() : null;
+        if (heroCol != null) Physics2D.IgnoreCollision(col, heroCol);
+
         switch (t)
         {
             case FoeType.Brute:
@@ -89,6 +100,20 @@ public class FoeController : MonoBehaviour
         bodySr = SpriteFactory.Make("Body", foeTile != null ? foeTile : SpriteFactory.Circle, baseColor,
                                     Vector2.one * radius * (foeTile != null ? 2.6f : 2f), 10, transform)
                               .GetComponent<SpriteRenderer>();
+
+        // telegraphs (hidden until the enemy winds up a shot)
+        if (t == FoeType.Archer)
+        {
+            aimLine = SpriteFactory.Make("AimLine", SpriteFactory.Square, new Color(1f, 0.9f, 0.3f, 0.55f), new Vector2(1f, 0.05f), 8, transform)
+                                   .GetComponent<SpriteRenderer>();
+            aimLine.enabled = false;
+        }
+        else if (t == FoeType.Mage)
+        {
+            castRing = SpriteFactory.Make("CastRing", SpriteFactory.Circle, new Color(0.8f, 0.45f, 1f, 0.35f), Vector2.one * radius * 3f, 8, transform)
+                                    .GetComponent<SpriteRenderer>();
+            castRing.enabled = false;
+        }
 
         // little details so each type reads differently (only needed for the circle placeholders)
         if (foeTile != null && t != FoeType.Boss) return;
@@ -168,28 +193,61 @@ public class FoeController : MonoBehaviour
                 break;
 
             case FoeType.Archer:
-                if (dist < 4f) vel = -dir * speed;
-                else if (dist > 6f) vel = dir * speed;
-                else vel = new Vector2(-dir.y, dir.x) * strafeDir * speed * 0.6f;
+            {
+                // feedback #15: circle around the hero instead of backing into a corner,
+                // and flash + show an aim line before every shot
+                Vector2 side = new Vector2(-dir.y, dir.x) * strafeDir;
+                if (NearWall(pos, 0.9f) && Vector2.Dot(side, OutOfWall(pos)) < 0f) strafeDir = -strafeDir;   // slide the other way along the wall
+                side = new Vector2(-dir.y, dir.x) * strafeDir;
 
-                shootT -= dt;
-                if (shootT <= 0f && dist < 11f)
-                {
-                    Vector2 aim = Quaternion.Euler(0f, 0f, Random.Range(-7f, 7f)) * dir;   // a little inaccuracy
-                    BoltProjectile.Spawn(pos + dir * (radius + 0.2f), aim, 7f, 8f, null, 0.12f, false, new Color(0.5f, 0.9f, 0.5f), 0, 0f);
-                    shootT = 1.7f;
-                    if (Random.value < 0.4f) strafeDir = -strafeDir;
-                }
-                break;
-
-            case FoeType.Mage:
                 if (windingUp)
                 {
-                    windupT -= dt;                       // stands still and flashes before firing (telegraph)
+                    vel = side * speed * 0.25f;          // nearly stands still while aiming
+                    windupT -= dt;
                     flash = 0.05f;
                     if (windupT <= 0f)
                     {
                         windingUp = false;
+                        aimLine.enabled = false;
+                        BoltProjectile.Spawn(pos + lockedAim * (radius + 0.2f), lockedAim, 7f, 8f, null, 0.12f, false, new Color(0.5f, 0.9f, 0.5f), 0, 0f);
+                        shootT = 1.7f;
+                        if (Random.value < 0.4f) strafeDir = -strafeDir;
+                    }
+                    else ShowAimLine(dist);
+                }
+                else
+                {
+                    if (dist < 4f) vel = (side * 0.85f - dir * 0.5f).normalized * speed;        // back off while circling
+                    else if (dist > 6f) vel = (dir * 0.8f + side * 0.4f).normalized * speed;   // close in while circling
+                    else vel = side * speed * 0.6f;
+
+                    shootT -= dt;
+                    if (shootT <= 0f && dist < 11f)
+                    {
+                        windingUp = true;
+                        windupT = ArcherWindup;
+                        lockedAim = dir;                  // the shot goes where the line points: step out of it!
+                        aimLine.enabled = true;
+                        ShowAimLine(dist);
+                    }
+                }
+                break;
+            }
+
+            case FoeType.Mage:
+                // feedback #15: stays far away (9-11), charges ~0.9s with a magic circle under its feet;
+                // only a MELEE hit interrupts the cast (see Damage)
+                if (windingUp)
+                {
+                    windupT -= dt;                       // stands still and flashes before firing (telegraph)
+                    flash = 0.05f;
+                    float p = 1f - Mathf.Clamp01(windupT / MageWindup);
+                    castRing.transform.localScale = Vector3.one * radius * (3.6f - 1.2f * p);   // the circle closes in as it charges
+                    castRing.color = new Color(0.8f, 0.45f, 1f, 0.3f + 0.4f * p);
+                    if (windupT <= 0f)
+                    {
+                        windingUp = false;
+                        castRing.enabled = false;
                         // near-perfect accuracy: lead the target
                         float orbSpeed = 8f;
                         Vector2 predicted = hpos + hero.Velocity * (dist / orbSpeed);
@@ -200,10 +258,16 @@ public class FoeController : MonoBehaviour
                 }
                 else
                 {
-                    if (dist < 6f) vel = -dir * speed;
-                    else if (dist > 8f) vel = dir * speed;
+                    if (dist < 9f) vel = -dir * speed;
+                    else if (dist > 11f) vel = dir * speed;
+                    if (NearWall(pos, 0.9f) && dist < 9f) vel = new Vector2(-dir.y, dir.x) * strafeDir * speed;   // cornered: slide sideways
                     shootT -= dt;
-                    if (shootT <= 0f) { windingUp = true; windupT = 0.5f; }
+                    if (shootT <= 0f)
+                    {
+                        windingUp = true;
+                        windupT = MageWindup;
+                        castRing.enabled = true;
+                    }
                 }
                 break;
 
@@ -219,7 +283,12 @@ public class FoeController : MonoBehaviour
                 break;
         }
 
-        rb.linearVelocity = vel * (slowT > 0f ? 0.4f : 1f);
+        if (knockT > 0f)
+        {
+            knockT -= dt;
+            rb.linearVelocity = knockVel;
+        }
+        else rb.linearVelocity = vel * (slowT > 0f ? 0.4f : 1f);
 
         if (flash > 0f) bodySr.color = Color.white;
         else if (burnT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(1f, 0.5f, 0.2f), 0.45f + 0.15f * Mathf.Sin(Time.time * 20f));
@@ -232,6 +301,45 @@ public class FoeController : MonoBehaviour
             a.a = 0.35f + 0.15f * Mathf.Sin(Time.time * 6f);   // pulsing aura = the current weak point
             auraSr.color = a;
         }
+    }
+
+    // true when this enemy is within `margin` of a room wall
+    static bool NearWall(Vector2 p, float margin)
+    {
+        Vector2 c = RoomDirector.Center;
+        return Mathf.Abs(p.x - c.x) > RoomDirector.RoomW / 2f - margin
+            || Mathf.Abs(p.y - c.y) > RoomDirector.RoomH / 2f - margin;
+    }
+
+    // direction pointing away from the nearest wall(s), back toward the middle of the room
+    static Vector2 OutOfWall(Vector2 p)
+    {
+        Vector2 c = RoomDirector.Center;
+        Vector2 o = Vector2.zero;
+        if (p.x - c.x > RoomDirector.RoomW / 2f - 0.9f) o.x = -1f;
+        else if (c.x - p.x > RoomDirector.RoomW / 2f - 0.9f) o.x = 1f;
+        if (p.y - c.y > RoomDirector.RoomH / 2f - 0.9f) o.y = -1f;
+        else if (c.y - p.y > RoomDirector.RoomH / 2f - 0.9f) o.y = 1f;
+        return o;
+    }
+
+    // stretches the Archer's aim line from the archer along the locked aim
+    void ShowAimLine(float dist)
+    {
+        float len = Mathf.Min(dist + 1f, 11f);
+        aimLine.transform.localPosition = (Vector3)(lockedAim * (len / 2f));
+        aimLine.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(lockedAim.y, lockedAim.x) * Mathf.Rad2Deg);
+        aimLine.transform.localScale = new Vector3(len, 0.05f, 1f);
+        aimLine.color = new Color(1f, 0.9f, 0.3f, 0.35f + 0.4f * (1f - windupT / ArcherWindup));
+    }
+
+    // heavy melee hits push the enemy back a bit (the boss doesn't budge, brutes only half as far)
+    public void Knockback(Vector2 dir, float push)
+    {
+        if (dead || type == FoeType.Boss || dir.sqrMagnitude < 0.0001f) return;
+        if (type == FoeType.Brute) push *= 0.5f;
+        knockVel = dir.normalized * push;
+        knockT = 0.12f;
     }
 
     void TryContact(Vector2 pos, float dist, float dmg, float cooldown)
@@ -256,7 +364,8 @@ public class FoeController : MonoBehaviour
     }
 
     // Called by the hero's functions. attrs decide whether this hit exploits a weakness.
-    public void Damage(float dmg, List<Attr> attrs)
+    // melee = true for hits from the hero's melee functions (Arc / Thrust): only those interrupt a Mage's cast
+    public void Damage(float dmg, List<Attr> attrs, bool melee = false)
     {
         if (dead || RoomDirector.State != GState.Playing) return;
 
@@ -279,6 +388,15 @@ public class FoeController : MonoBehaviour
         if (mult >= 1.9f) HudView.Float(above, "WEAK! " + Mathf.RoundToInt(final), new Color(1f, 0.85f, 0.2f));
         else if (mult <= 0.5f) HudView.Float(above, "TOUGH " + Mathf.RoundToInt(final), new Color(0.7f, 0.7f, 0.75f));
         else HudView.Float(above, Mathf.RoundToInt(final).ToString(), Color.white);
+
+        // feedback #15: a melee hit cancels the Mage's charged orb
+        if (melee && type == FoeType.Mage && windingUp)
+        {
+            windingUp = false;
+            castRing.enabled = false;
+            shootT = 1.4f;
+            HudView.Float(above + Vector3.up * 0.4f, "INTERRUPTED!", new Color(1f, 0.85f, 0.2f));
+        }
 
         // element special effects
         if (attrs.Contains(Attr.Frozen)) slowT = CombatData.SlowTime;                    // Frozen = slows the target

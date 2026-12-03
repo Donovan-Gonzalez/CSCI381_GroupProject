@@ -542,6 +542,7 @@ public class HudView : MonoBehaviour
         Txt(new Rect(0f, 70f, vw, 60f), "PAUSED", 44, Color.white, TextAnchor.MiddleCenter, true, false);
         DrawControls(new Rect(vw / 2f - 410f, 160f, 820f, 210f));
         Txt(new Rect(0f, 400f, vw, 30f), "Press " + RoomDirector.Pause.Keys() + " to resume     |     " + RoomDirector.OpenKeybindsKey.Keys() + " = keybinds", 20, Gold, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 440f, vw, 30f), RoomDirector.Retry.Keys() + " = restart run (same hero + weapon)     |     " + RoomDirector.ToTitle.Keys() + " = quit to main menu", 20, Color.white, TextAnchor.MiddleCenter, true, false);
     }
 
     void DrawKeybinds(RoomDirector rd)

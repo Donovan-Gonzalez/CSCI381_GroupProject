@@ -23,14 +23,16 @@ public class RoomDirector : MonoBehaviour
     public static readonly InputAction Choice1 = KeyBinds.Lease("Choice1", "<Keyboard>/1").In(StartKeys, WeaponPickKeys, RewardKeys);      // hero / weapon / reward 1
     public static readonly InputAction Choice2 = KeyBinds.Lease("Choice2", "<Keyboard>/2").In(StartKeys, WeaponPickKeys, RewardKeys);
     public static readonly InputAction Choice3 = KeyBinds.Lease("Choice3", "<Keyboard>/3").In(RewardKeys);      // reward 3
-    public static readonly InputAction MenuNext = KeyBinds.Lease("MenuNext", "<Keyboard>/rightArrow").In(StartKeys, WeaponPickKeys, RewardKeys);
-    public static readonly InputAction MenuPrev = KeyBinds.Lease("MenuPrev", "<Keyboard>/leftArrow").In(StartKeys, WeaponPickKeys, RewardKeys);
+    public static readonly InputAction MenuNext = KeyBinds.Lease("MenuNext", "<Keyboard>/rightArrow", "<Keyboard>/d").In(StartKeys, WeaponPickKeys, RewardKeys);
+    public static readonly InputAction MenuPrev = KeyBinds.Lease("MenuPrev", "<Keyboard>/leftArrow", "<Keyboard>/a").In(StartKeys, WeaponPickKeys, RewardKeys);
     public static readonly InputAction Confirm = KeyBinds.Lease("Confirm", "<Keyboard>/enter", "<Keyboard>/space").In(StartKeys, WeaponPickKeys);
-    public static readonly InputAction ConfirmReward = KeyBinds.Lease("ConfirmReward", "<Keyboard>/enter").In(RewardKeys);   // no Space: it's the ability key
+    // feedback #1: Space confirms too. The hero ignores Space on the frame the screen closes (ResumeFrame),
+    // and the screen ignores confirms for a moment after it opens, so a Space held in combat can't pick by accident.
+    public static readonly InputAction ConfirmReward = KeyBinds.Lease("ConfirmReward", "<Keyboard>/enter", "<Keyboard>/space").In(RewardKeys);
     public static readonly InputAction Back = KeyBinds.Lease("Back", "<Keyboard>/escape", "<Keyboard>/backspace").In(WeaponPickKeys);
     public static readonly InputAction Pause = KeyBinds.Lease("Pause", "<Keyboard>/p", "<Keyboard>/escape").In(GameplayKeys, PauseKeys);
-    public static readonly InputAction Retry = KeyBinds.Lease("Retry", "<Keyboard>/r").In(EndKeys);
-    public static readonly InputAction ToTitle = KeyBinds.Lease("ToTitle", "<Keyboard>/t").In(EndKeys);
+    public static readonly InputAction Retry = KeyBinds.Lease("Retry", "<Keyboard>/r").In(EndKeys, PauseKeys);     // also from the pause menu: restart the run
+    public static readonly InputAction ToTitle = KeyBinds.Lease("ToTitle", "<Keyboard>/t").In(EndKeys, PauseKeys);   // also from the pause menu: back to the title screen
     public static readonly InputAction OpenKeybindsKey = KeyBinds.Lease("Keybinds", "<Keyboard>/k").In(StartKeys, PauseKeys);
 
     public class RoomDef
@@ -67,13 +69,13 @@ public class RoomDirector : MonoBehaviour
         new RoomDef
         {
             name = "1-2  Archery Gallery",
-            tip = "ARCHERS shrug off PUNCTURE but burn easily, and keep their distance. Clear the room to earn your first ELEMENT.",
+            tip = "ARCHERS shrug off PUNCTURE but burn easily. A yellow line shows where the next arrow flies - step out of it! Clear the room to earn your first ELEMENT.",
             foes = new[] { FoeType.Archer, FoeType.Archer, FoeType.Brute }
         },
         new RoomDef
         {
             name = "1-3  Mage Sanctum",
-            tip = "MAGES resist FIRE but crumple to SLASH. Their orbs aim where you're going - keep moving! Press {elementKeys} to switch element.",
+            tip = "MAGES resist FIRE but crumple to SLASH. A glowing circle = a big orb is coming: hit them UP CLOSE to interrupt it! Press {elementKeys} to switch element.",
             foes = new[] { FoeType.Mage, FoeType.Mage, FoeType.Archer }
         },
         new RoomDef
@@ -99,6 +101,9 @@ public class RoomDirector : MonoBehaviour
     public int RewardSel { get; private set; }
     public string EarnedWeapon { get; private set; }    // shown on the win screen
     GState afterReward;
+    float rewardOpenedAt;   // unscaled time the reward screen opened (the game is paused while it's up)
+    const float RewardConfirmDelay = 0.35f;
+    public static int ResumeFrame { get; private set; } = -1;   // frame a reward screen closed: the ability key is ignored on it
     bool rewardPending;     // a room reward is about to show: keep the door shut until it's picked
 
     // keybinds menu (GState.Keybinds: opened from Title or Paused, Esc goes back)
@@ -109,6 +114,7 @@ public class RoomDirector : MonoBehaviour
     GameObject doorObj;
     BoxCollider2D doorCol;
     SpriteRenderer doorSr;
+    readonly List<SpriteRenderer> nextArrows = new List<SpriteRenderer>();   // feedback #11: flashing arrows to the open door
 
     void Awake()
     {
@@ -188,6 +194,31 @@ public class RoomDirector : MonoBehaviour
         doorObj = Wall(root, Center.x + hx + 0.5f, Center.y, 1f, gap, new Color(0.8f, 0.2f, 0.2f), false);
         doorCol = doorObj.GetComponent<BoxCollider2D>();
         doorSr = doorObj.GetComponent<SpriteRenderer>();
+
+        // three chevrons in front of the door, shown (and pulsing) only while the door is open
+        nextArrows.Clear();
+        for (int i = 0; i < 3; i++)
+        {
+            GameObject a = SpriteFactory.Make("NextArrow", SpriteFactory.Spike, new Color(0.5f, 1f, 0.6f, 0f), new Vector2(0.7f, 0.9f), 6, root);
+            a.transform.position = new Vector3(Center.x + hx - 2.9f + i * 0.8f, Center.y, 0f);
+            SpriteRenderer sr = a.GetComponent<SpriteRenderer>();
+            sr.enabled = false;
+            nextArrows.Add(sr);
+        }
+    }
+
+    // pulses the arrows one after another, pointing at the door (feedback #11)
+    void UpdateNextArrows()
+    {
+        bool show = DoorOpen && !rewardPending && State == GState.Playing;
+        for (int i = 0; i < nextArrows.Count; i++)
+        {
+            SpriteRenderer sr = nextArrows[i];
+            sr.enabled = show;
+            if (!show) continue;
+            float wave = Mathf.Repeat(Time.time * 1.6f - i * 0.25f, 1f);   // runs left -> right
+            sr.color = new Color(0.5f, 1f, 0.6f, 0.25f + 0.65f * (1f - wave));
+        }
     }
 
     GameObject Wall(Transform parent, float x, float y, float w, float h, Color color, bool brick = true)
@@ -266,10 +297,11 @@ public class RoomDirector : MonoBehaviour
                 if (Choice3.WasPressedThisFrame() && n > 2) RewardSel = 2;
                 if (MenuNext.WasPressedThisFrame()) RewardSel = (RewardSel + 1) % n;
                 if (MenuPrev.WasPressedThisFrame()) RewardSel = (RewardSel + n - 1) % n;
-                if (ConfirmReward.WasPressedThisFrame())      // Enter only, so Space doesn't also trigger the ability
+                if (ConfirmReward.WasPressedThisFrame() && Time.unscaledTime - rewardOpenedAt >= RewardConfirmDelay)
                 {
                     RewardOption o = RewardOptions[RewardSel];
                     if (o.apply != null) o.apply();
+                    ResumeFrame = Time.frameCount;          // this Space press must not also fire the ability
                     SetState(afterReward);
                 }
                 break;
@@ -277,13 +309,16 @@ public class RoomDirector : MonoBehaviour
 
             case GState.Playing:
                 if (Pause.WasPressedThisFrame()) SetState(GState.Paused);
+                UpdateNextArrows();
                 RoomTime += Time.deltaTime;
                 if (DoorOpen && !rewardPending && Hero != null && Hero.transform.position.x > Center.x + RoomW / 2f + 0.3f) NextRoom();
                 break;
 
             case GState.Paused:
                 if (Pause.WasPressedThisFrame()) SetState(GState.Playing);
-                if (OpenKeybindsKey.WasPressedThisFrame()) OpenKeybinds();
+                else if (OpenKeybindsKey.WasPressedThisFrame()) OpenKeybinds();
+                else if (Retry.WasPressedThisFrame()) StartGame();                                   // restart with the same hero + weapon
+                else if (ToTitle.WasPressedThisFrame()) { ClearWorld(); SetState(GState.Title); }   // quit to the main menu
                 break;
 
             case GState.Keybinds:
@@ -341,6 +376,7 @@ public class RoomDirector : MonoBehaviour
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
         if (Hero != null) Destroy(Hero.gameObject);
         Hero = null;
+        foreach (SpriteRenderer sr in nextArrows) sr.enabled = false;
         HudView.ClearFloats();
     }
 
@@ -424,6 +460,7 @@ public class RoomDirector : MonoBehaviour
         RewardOptions.AddRange(options);
         RewardSel = 0;
         afterReward = after;
+        rewardOpenedAt = Time.unscaledTime;
         SetState(options.Count > 0 ? GState.Reward : after);
     }
 
