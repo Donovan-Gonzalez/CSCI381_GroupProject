@@ -8,6 +8,7 @@ public static class SpriteFactory
     // Change these numbers to swap a character's look. -1 = use the old circle placeholder.
     public const int TileVanguard = 170;
     public const int TileEmber = 367;
+    public const int TileSorcerer = -1;   // TODO (art): pick a Kenney / Pixel Crawler wizard tile; -1 = purple circle placeholder
     public const int TileBrute = 421;
     public const int TileArcher = 221;
     public const int TileMage = 418;

@@ -22,7 +22,7 @@ public class RoomDirector : MonoBehaviour
     // ---------------------------------------------------------------- keys (leased from KeyBinds, rebindable)
     public static readonly InputAction Choice1 = KeyBinds.Lease("Choice1", "<Keyboard>/1").In(StartKeys, WeaponPickKeys, RewardKeys);      // hero / weapon / reward 1
     public static readonly InputAction Choice2 = KeyBinds.Lease("Choice2", "<Keyboard>/2").In(StartKeys, WeaponPickKeys, RewardKeys);
-    public static readonly InputAction Choice3 = KeyBinds.Lease("Choice3", "<Keyboard>/3").In(RewardKeys);      // reward 3
+    public static readonly InputAction Choice3 = KeyBinds.Lease("Choice3", "<Keyboard>/3").In(StartKeys, WeaponPickKeys, RewardKeys);      // hero / weapon / reward 3
     public static readonly InputAction MenuNext = KeyBinds.Lease("MenuNext", "<Keyboard>/rightArrow", "<Keyboard>/d").In(StartKeys, WeaponPickKeys, RewardKeys);
     public static readonly InputAction MenuPrev = KeyBinds.Lease("MenuPrev", "<Keyboard>/leftArrow", "<Keyboard>/a").In(StartKeys, WeaponPickKeys, RewardKeys);
     public static readonly InputAction Confirm = KeyBinds.Lease("Confirm", "<Keyboard>/enter", "<Keyboard>/space").In(StartKeys, WeaponPickKeys);
@@ -266,8 +266,9 @@ public class RoomDirector : MonoBehaviour
             case GState.Title:
                 if (Choice1.WasPressedThisFrame()) SelectedChar = 0;
                 if (Choice2.WasPressedThisFrame()) SelectedChar = 1;
-                if (MenuPrev.WasPressedThisFrame() || MenuNext.WasPressedThisFrame())
-                    SelectedChar = (SelectedChar + 1) % CombatData.Roster.Length;
+                if (Choice3.WasPressedThisFrame() && CombatData.Roster.Length > 2) SelectedChar = 2;
+                if (MenuNext.WasPressedThisFrame()) SelectedChar = (SelectedChar + 1) % CombatData.Roster.Length;
+                if (MenuPrev.WasPressedThisFrame()) SelectedChar = (SelectedChar + CombatData.Roster.Length - 1) % CombatData.Roster.Length;
                 if (OpenKeybindsKey.WasPressedThisFrame()) OpenKeybinds();
                 if (Confirm.WasPressedThisFrame())
                 {
@@ -281,6 +282,7 @@ public class RoomDirector : MonoBehaviour
                 int n = CombatData.Roster[SelectedChar].weapons.Length;
                 if (Choice1.WasPressedThisFrame()) SelectedWeapon = 0;
                 if (Choice2.WasPressedThisFrame() && n > 1) SelectedWeapon = 1;
+                if (Choice3.WasPressedThisFrame() && n > 2) SelectedWeapon = 2;
                 if (MenuNext.WasPressedThisFrame()) SelectedWeapon = (SelectedWeapon + 1) % n;
                 if (MenuPrev.WasPressedThisFrame()) SelectedWeapon = (SelectedWeapon + n - 1) % n;
                 if (Back.WasPressedThisFrame()) SetState(GState.Title);
@@ -374,6 +376,7 @@ public class RoomDirector : MonoBehaviour
         foreach (FoeController f in FindObjectsByType<FoeController>()) Destroy(f.gameObject);
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
+        foreach (Blast bl in FindObjectsByType<Blast>()) Destroy(bl.gameObject);
         if (Hero != null) Destroy(Hero.gameObject);
         Hero = null;
         foreach (SpriteRenderer sr in nextArrows) sr.enabled = false;
@@ -402,6 +405,7 @@ public class RoomDirector : MonoBehaviour
         foreach (FoeController f in FindObjectsByType<FoeController>()) Destroy(f.gameObject);
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
+        foreach (Blast bl in FindObjectsByType<Blast>()) Destroy(bl.gameObject);
 
         Hero.transform.position = new Vector3(Center.x - RoomW / 2f + 1.5f, Center.y, 0f);
         SetDoor(false);

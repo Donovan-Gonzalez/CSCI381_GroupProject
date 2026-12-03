@@ -16,9 +16,17 @@ using UnityEngine;
 // ---------------------------------------------------------------------------
 
 public enum Attr { Slash, Puncture, Fire, Frozen }               // attack attributes (used to hit weaknesses)
-public enum FnKind { Arc, Thrust, Projectile, Volley, Boomerang, Rain }   // how an action behaves
+public enum FnKind
+{
+    Arc, Thrust, Projectile, Volley, Boomerang, Rain,
+    Deflect,    // melee swing that also knocks enemy shots back (Sorcerer Staff)
+    Beam,       // channeled beam on one target, ramps up while it stays on it (Staff)
+    Chant,      // magic circle under the target, bursts after a short delay (Tome)
+    Barrage,    // orbs gather around the hero, then all fly at enemies at once (Tome)
+    Link        // chains the target to nearby enemies: they bleed over time and share damage (Tome)
+}
 public enum ShotLook { Orb, Arrow, Knife, Crescent, Axe }        // how a projectile looks
-public enum HeroAbility { Dash, Surge }                          // character abilities
+public enum HeroAbility { Dash, Surge, Blink }                   // character abilities
 
 // One attack ("action"): stats + attributes. Attacks fire automatically at the nearest enemy.
 public class FunctionDef
@@ -42,10 +50,17 @@ public class FunctionDef
     public float duration;    // Rain: how long the zone lasts (seconds)
     public float tick;        // Rain: seconds between damage ticks
     public float knockback;   // melee: push speed applied to enemies that are hit (0 = none; heavy weapons only)
+    public float growth;      // Projectile: damage multiplier reached at full range (Arcane Orb: 2 = double far away); 0 = none
+    public float delay;       // Chant: seconds between the circle appearing and the burst
+    public int links;         // Link: how many nearby enemies get chained to the target
+    public float dot;         // Link: damage per second each chained enemy takes while the chain lasts
+    public float splash;      // Projectile: on hit, bursts for this fraction of the hit's damage on nearby enemies (Arcane Orb)
+    public float splashRadius;
+    public bool arcane;       // Sorcerer attacks: no attribute (never resisted, never a weakness), purple when no element
     public List<Attr> attrs = new List<Attr>();
     public int element = -1;  // -1 = no element, otherwise index into CombatData.ElementNames
 
-    public bool IsMelee { get { return kind == FnKind.Arc || kind == FnKind.Thrust; } }
+    public bool IsMelee { get { return kind == FnKind.Arc || kind == FnKind.Thrust || kind == FnKind.Deflect; } }
 
     // the distance at which the hero starts attacking an enemy
     public float EngageRange { get { return IsMelee ? reach : range; } }
@@ -121,7 +136,9 @@ public static class CombatData
     }
 
     // Weapon ids (index into Weapons)
-    public const int Sword = 0, Axe = 1, Dagger = 2, Bow = 3;
+    public const int Sword = 0, Axe = 1, Dagger = 2, Bow = 3, Staff = 4, Tome = 5;
+
+    public static readonly Color Arcane = new Color(0.75f, 0.45f, 1f);   // Sorcerer color when no element is on
 
     public static readonly WeaponDef[] Weapons =
     {
@@ -187,6 +204,55 @@ public static class CombatData
                     attrs = new List<Attr> { Attr.Puncture }
                 }
             }
+        },
+        // ---------- Staff (Sorcerer): direct magic. No attribute: add an element to hit weaknesses ----------
+        new WeaponDef
+        {
+            name = "Staff",
+            blurb = "Slow ARCANE ORB that bursts on hit and hits harder the farther it flies.\nActions to learn: Deflect (melee, knocks shots back) / Beam (ramps up)",
+            actions = new[]
+            {
+                new FunctionDef
+                {
+                    name = "Arcane Orb", desc = "Slow orb that bursts on hit (25% splash) - up to 2x damage at long range", kind = FnKind.Projectile,
+                    look = ShotLook.Orb, damage = 10f, speed = 7f, range = 9f, radius = 0.25f, pierce = 0, cooldown = 0.8f,
+                    growth = 2f, splash = 0.25f, splashRadius = 1.3f, arcane = true
+                },
+                new FunctionDef
+                {
+                    name = "Deflect", desc = "Melee swing. Auto-guards incoming shots (1.5s cooldown); every 3 blocks, the next one is sent back (1.5x)", kind = FnKind.Deflect,
+                    damage = 11f, reach = 1.9f, arc = 160f, cooldown = 0.45f, arcane = true
+                },
+                new FunctionDef
+                {
+                    name = "Beam", desc = "Beam on one enemy - damage ramps 1x to 3x over 2s while it stays on it", kind = FnKind.Beam,
+                    damage = 1f, tick = 0.1f, duration = 2f, range = 7f, cooldown = 0.1f, arcane = true
+                }
+            }
+        },
+        // ---------- Tome (Sorcerer): indirect magic - circles, orbs, links ----------
+        new WeaponDef
+        {
+            name = "Tome",
+            blurb = "CHANT: a magic circle under the enemy bursts after 0.6s (area damage).\nActions to learn: Arcane Barrage (6 homing orbs) / Soul Link (chain + switch weapons)",
+            actions = new[]
+            {
+                new FunctionDef
+                {
+                    name = "Chant", desc = "Magic circle under the target bursts after 0.6s - hits everything inside", kind = FnKind.Chant,
+                    damage = 22f, aoe = 1.4f, delay = 0.6f, range = 8f, cooldown = 1.2f, arcane = true
+                },
+                new FunctionDef
+                {
+                    name = "Arcane Barrage", desc = "An orb gathers every 0.5s; at 6 they all fly at nearby enemies", kind = FnKind.Barrage,
+                    damage = 8f, count = 6, speed = 9f, radius = 0.18f, range = 8f, cooldown = 0.5f, arcane = true
+                },
+                new FunctionDef
+                {
+                    name = "Soul Link", desc = "Chains the target + 2 nearby enemies for 5s: they bleed 6/s and take 25% of each other's damage. Switch weapons and hit them!",
+                    kind = FnKind.Link, damage = 5f, dot = 6f, duration = 5f, range = 8f, cooldown = 4f, links = 2, arcane = true
+                }
+            }
         }
     };
 
@@ -209,6 +275,14 @@ public static class CombatData
             color = new Color(1f, 0.55f, 0.20f),
             weapons = new[] { Bow, Dagger },
             ability = HeroAbility.Surge
+        },
+        new CharacterDef
+        {
+            name = "Sorcerer",
+            blurb = "Weapons: Staff / Tome\nAbility: Blink (teleport a short way, 3s cooldown).\nMagic has no attribute: add elements to hit weaknesses.",
+            color = Arcane,
+            weapons = new[] { Staff, Tome },
+            ability = HeroAbility.Blink
         }
     };
 
@@ -251,11 +325,13 @@ public static class CombatData
     // "DMG 12 · RCH 2.3 · CD 0.38s" style summary used by the HUD and reward cards
     public static string StatLine(FunctionDef f)
     {
-        string dmg = f.kind == FnKind.Volley ? f.count + "x" + f.damage.ToString("0")
+        string dmg = (f.kind == FnKind.Volley || f.kind == FnKind.Barrage) ? f.count + "x" + f.damage.ToString("0")
                    : f.kind == FnKind.Rain ? Mathf.RoundToInt(f.duration / f.tick) + "x" + f.damage.ToString("0")   // ticks x damage
+                   : f.kind == FnKind.Beam ? (f.damage / f.tick).ToString("0") + "-" + (3f * f.damage / f.tick).ToString("0") + "/s"
+                   : f.kind == FnKind.Link ? f.damage.ToString("0") + " + " + f.dot.ToString("0") + "/s"
                    : f.damage.ToString("0");
         string second;
-        if (f.kind == FnKind.Rain) second = "AOE " + f.aoe.ToString("0.#");
+        if (f.kind == FnKind.Rain || f.kind == FnKind.Chant) second = "AOE " + f.aoe.ToString("0.#");
         else if (f.IsMelee) second = "RCH " + f.reach.ToString("0.#");
         else second = "RNG " + f.range.ToString("0.#");
         return "DMG " + dmg + " · " + second + " · CD " + f.cooldown.ToString("0.0#") + "s";

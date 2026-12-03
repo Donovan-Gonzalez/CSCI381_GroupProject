@@ -270,6 +270,18 @@ public class HudView : MonoBehaviour
                 Box(new Rect(130f + i * 26f, 600f, 20f, 20f), i < h.DashCharges ? h.heroColor : new Color(0.25f, 0.27f, 0.33f), Color.clear, 0f, 4f);
             Txt(new Rect(186f, 594f, 150f, 44f), "Dash, then a melee hit = Dash Slash", 11, Dim, TextAnchor.MiddleLeft, false, true);
         }
+        else if (h.ability == HeroAbility.Blink)
+        {
+            Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [" + HeroController.Ability.Keys() + "]  Blink", 13, Color.white, TextAnchor.MiddleLeft, true, false);
+            bool ready = h.BlinkCooldown <= 0f;
+            Txt(new Rect(130f, 598f, 206f, 18f), ready ? "READY" : "Recharging  " + h.BlinkCooldown.ToString("0.0") + "s", 13,
+                ready ? new Color(0.5f, 1f, 0.6f) : Dim, TextAnchor.MiddleLeft, true, false);
+            string note = "Teleport the way you're moving";
+            if (h.Equipped.Resolve().kind == FnKind.Deflect)      // show the Deflect guard + charge here too
+                note = "Guard " + (h.GuardCooldown > 0f ? h.GuardCooldown.ToString("0.0") + "s" : "ready")
+                     + "   Reflect " + (h.DeflectCharged ? "READY" : h.DeflectCount + "/" + HeroController.BlocksToReflect);
+            Txt(new Rect(130f, 616f, 206f, 18f), note, 11, Dim, TextAnchor.MiddleLeft, false, false);
+        }
         else
         {
             Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [" + HeroController.Ability.Keys() + "]  Surge", 13, Color.white, TextAnchor.MiddleLeft, true, false);
@@ -444,7 +456,7 @@ public class HudView : MonoBehaviour
             { "(automatic)", "Attacks fire on their own at the nearest enemy in range" },
             { HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys(), "Switch weapon  (primary / secondary)" },
             { HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys(), "Switch element  (none / Ignite / Chill)" },
-            { HeroController.Ability.Keys(), "Character ability  (Vanguard: Dash, Ember: Surge)" },
+            { HeroController.Ability.Keys(), "Character ability  (Vanguard: Dash, Ember: Surge, Sorcerer: Blink)" },
             { RoomDirector.Pause.Keys(), "Pause" }
         };
 
@@ -465,19 +477,22 @@ public class HudView : MonoBehaviour
 
         Txt(new Rect(0f, 70f, vw, 24f), "Step 1 of 2  -  choose a hero", 15, Dim, TextAnchor.MiddleCenter, false, false);
 
-        for (int i = 0; i < CombatData.Roster.Length; i++)
+        int nh = CombatData.Roster.Length;
+        float cw = nh > 2 ? 300f : 400f, gap = 20f;
+        float x0 = vw / 2f - (nh * cw + (nh - 1) * gap) / 2f;
+        for (int i = 0; i < nh; i++)
         {
             CharacterDef c = CombatData.Roster[i];
-            Rect r = new Rect(vw / 2f - 410f + i * 420f, 110f, 400f, 150f);
+            Rect r = new Rect(x0 + i * (cw + gap), 110f, cw, 150f);
             bool sel = (i == rd.SelectedChar);
             Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
-            Txt(new Rect(r.x + 14f, r.y + 6f, 372f, 34f), "[" + ChoiceKey(i) + "]  " + c.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
-            Txt(new Rect(r.x + 14f, r.y + 44f, 372f, 100f), c.blurb, 14, Color.white, TextAnchor.UpperLeft, false, true);
+            Txt(new Rect(r.x + 14f, r.y + 6f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + c.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x + 14f, r.y + 44f, cw - 28f, 100f), c.blurb, 13, Color.white, TextAnchor.UpperLeft, false, true);
         }
 
         DrawControls(new Rect(vw / 2f - 410f, 280f, 820f, 210f));
 
-        Txt(new Rect(0f, 520f, vw, 36f), "Press " + RoomDirector.Confirm.Keys() + " to choose this hero    (" + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to switch)    " + RoomDirector.OpenKeybindsKey.Keys() + " = keybinds", 22, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 520f, vw, 36f), "Press " + RoomDirector.Confirm.Keys() + " to choose this hero    (" + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + (nh > 2 ? " / " + RoomDirector.Choice3.Keys() : "") + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to switch)    " + RoomDirector.OpenKeybindsKey.Keys() + " = keybinds", 22, Color.white, TextAnchor.MiddleCenter, true, false);
         Txt(new Rect(0f, 572f, vw, 24f), "Rooms stay locked until every enemy is dead. Every enemy has a strength and a weakness - read the labels!", 14, Dim, TextAnchor.MiddleCenter, false, false);
         Txt(new Rect(0f, 598f, vw, 24f), "Clear rooms to earn an ACTION (room 1) and ELEMENTS (rooms 2 and 3). Beat the boss for a second weapon.", 14, Dim, TextAnchor.MiddleCenter, false, false);
         Txt(new Rect(0f, 630f, vw, 24f), "Attributes:  <color=#d9f2ff>SLASH</color>   <color=#80e08c>PUNCTURE</color>   <color=#ff9a3d>FIRE</color> (burns)   <color=#8fd4ff>FROZEN</color> (slows)", 14, Color.white, TextAnchor.MiddleCenter, false, false);
@@ -488,21 +503,25 @@ public class HudView : MonoBehaviour
         CharacterDef c = CombatData.Roster[rd.SelectedChar];
         Txt(new Rect(0f, 70f, vw, 24f), "Step 2 of 2  -  choose " + c.name + "'s primary weapon", 15, Dim, TextAnchor.MiddleCenter, false, false);
 
-        for (int i = 0; i < c.weapons.Length; i++)
+        int nw = c.weapons.Length;
+        float cw = nw > 2 ? 300f : 400f, gap = 20f;
+        float x0 = vw / 2f - (nw * cw + (nw - 1) * gap) / 2f;
+        for (int i = 0; i < nw; i++)
         {
             WeaponDef w = CombatData.Weapons[c.weapons[i]];
             FunctionDef f = w.actions[0];
-            Rect r = new Rect(vw / 2f - 410f + i * 420f, 110f, 400f, 190f);
+            Rect r = new Rect(x0 + i * (cw + gap), 110f, cw, 190f);
             bool sel = (i == rd.SelectedWeapon);
             Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
-            Txt(new Rect(r.x + 14f, r.y + 6f, 372f, 34f), "[" + ChoiceKey(i) + "]  " + w.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x + 14f, r.y + 6f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + w.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
             Icon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), SpriteFactory.WeaponTile(w.name), Color.white);
-            Txt(new Rect(r.x + 14f, r.y + 44f, 372f, 60f), w.blurb, 14, Color.white, TextAnchor.UpperLeft, false, true);
-            Txt(new Rect(r.x + 14f, r.y + 112f, 372f, 18f), "Starts with:  <b>" + f.name + "</b>", 14, Color.white, TextAnchor.MiddleLeft, false, false);
-            Txt(new Rect(r.x + 14f, r.y + 134f, 372f, 18f), CombatData.StatLine(f), 13, Dim, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x + 14f, r.y + 44f, cw - 28f, 60f), w.blurb, 14, Color.white, TextAnchor.UpperLeft, false, true);
+            Txt(new Rect(r.x + 14f, r.y + 112f, cw - 28f, 18f), "Starts with:  <b>" + f.name + "</b>", 14, Color.white, TextAnchor.MiddleLeft, false, false);
+            Txt(new Rect(r.x + 14f, r.y + 134f, cw - 28f, 18f), CombatData.StatLine(f), 13, Dim, TextAnchor.MiddleLeft, true, false);
             string attrs = "";
             foreach (Attr a in f.attrs) attrs += "<color=#" + CombatData.AttrHex(a) + ">" + a.ToString().ToUpper() + "</color>  ";
-            Txt(new Rect(r.x + 14f, r.y + 156f, 372f, 18f), attrs, 13, Color.white, TextAnchor.MiddleLeft, true, false);
+            if (attrs == "" && f.arcane) attrs = "<color=#bf73ff>ARCANE</color>  (no attribute - add elements to hit weaknesses)";
+            Txt(new Rect(r.x + 14f, r.y + 156f, cw - 28f, 18f), attrs, 13, Color.white, TextAnchor.MiddleLeft, true, false);
         }
 
         DrawControls(new Rect(vw / 2f - 410f, 320f, 820f, 210f));

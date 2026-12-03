@@ -54,6 +54,9 @@ public class HeroController : MonoBehaviour
     public float SurgeLeft { get; private set; }
     public float SurgeCooldown { get; private set; }
     public float SinceDash { get; private set; }
+    public float BlinkCooldown { get; private set; }
+    public const float BlinkCd = 3f;
+    const float BlinkDist = 3.5f;
     public Vector2 Face { get; private set; }
     public FoeController Target { get; private set; }
     public Vector2 Velocity { get { return rb != null ? rb.linearVelocity : Vector2.zero; } }
@@ -72,6 +75,19 @@ public class HeroController : MonoBehaviour
 
     float cd;
     float invuln, flash;
+
+    // Sorcerer: Beam (channel on one enemy) and Arcane Barrage (orbs gathering around the hero)
+    FoeController beamTarget;
+    float beamTime;
+    SpriteRenderer beamSr;
+    readonly List<SpriteRenderer> barrageOrbs = new List<SpriteRenderer>();
+    // Staff Deflect: a GUARD swing turns toward an incoming shot and blocks it (own cooldown).
+    // Every BlocksToReflect blocked shots charge it; the next swing that catches shots sends them back.
+    public int DeflectCount { get; private set; }    // shots blocked since the last reflect
+    public const int BlocksToReflect = 3;
+    public float GuardCooldown { get; private set; }
+    public const float GuardCd = 1.5f;
+    public bool DeflectCharged { get { return DeflectCount >= BlocksToReflect; } }
     float dashT, dashRefill;
     Vector2 dashDir;
     int swingDir = 1;     // swings alternate left->right / right->left
@@ -100,7 +116,9 @@ public class HeroController : MonoBehaviour
         CircleCollider2D col = gameObject.AddComponent<CircleCollider2D>();
         col.radius = 0.4f;
 
-        Sprite heroTile = SpriteFactory.Tile(heroName == "Ember" ? SpriteFactory.TileEmber : SpriteFactory.TileVanguard);
+        int tileId = heroName == "Ember" ? SpriteFactory.TileEmber
+                   : heroName == "Sorcerer" ? SpriteFactory.TileSorcerer : SpriteFactory.TileVanguard;
+        Sprite heroTile = SpriteFactory.Tile(tileId);
         bodySr = SpriteFactory.Make("Body", heroTile != null ? heroTile : SpriteFactory.Circle, heroColor,
                                     heroTile != null ? new Vector2(1.5f, 1.5f) : new Vector2(0.8f, 0.8f), 10, transform)
                               .GetComponent<SpriteRenderer>();
@@ -228,6 +246,8 @@ public class HeroController : MonoBehaviour
         SinceDash += dt;
         if (SurgeLeft > 0f) SurgeLeft -= dt;
         if (SurgeCooldown > 0f) SurgeCooldown -= dt;
+        if (BlinkCooldown > 0f) BlinkCooldown -= dt;
+        if (GuardCooldown > 0f) GuardCooldown -= dt;
 
         if (DashCharges < 2)
         {
@@ -280,10 +300,20 @@ public class HeroController : MonoBehaviour
 
         // ----- auto attack -----
         FunctionDef f = eq.Resolve();
-        if (cd <= 0f && Target != null)
+        if (f.kind != FnKind.Barrage) ClearBarrage();     // switched away: the gathered orbs fade
+        if (f.kind != FnKind.Beam) HideBeam();
+
+        if (f.kind == FnKind.Barrage) UpdateBarrage(f);
+        else if (f.kind == FnKind.Beam) UpdateBeam(f, dt);
+        else if (cd <= 0f)
         {
-            float dist = Vector2.Distance(pos, Target.transform.position);
-            if (dist <= f.EngageRange + Target.radius) Attack(f, Target);
+            bool inRange = Target != null && Vector2.Distance(pos, Target.transform.position) <= f.EngageRange + Target.radius;
+            if (inRange) Attack(f, Target);
+        }
+        if (f.kind == FnKind.Deflect && GuardCooldown <= 0f)
+        {
+            BoltProjectile shot = IncomingShot(f.reach + 0.4f);   // same distance DeflectShots catches
+            if (shot != null) Guard(f, shot);
         }
 
         // ----- color feedback -----
@@ -317,6 +347,25 @@ public class HeroController : MonoBehaviour
             invuln = Mathf.Max(invuln, 0.22f);
             SinceDash = 0f;
             FadeSprite.Spawn(transform.position, new Vector2(1f, 1f), new Color(heroColor.r, heroColor.g, heroColor.b, 0.5f), 0.25f, true);
+        }
+        else if (ability == HeroAbility.Blink)
+        {
+            // teleport a short way (through enemies), staying inside the room
+            if (BlinkCooldown > 0f) return;
+            Vector2 from = transform.position;
+            Vector2 d = move.sqrMagnitude > 0.01f ? move.normalized : Face;
+            Vector2 to = from + d * BlinkDist;
+            Vector2 c = RoomDirector.Center;
+            float hx = RoomDirector.RoomW / 2f - 0.5f, hy = RoomDirector.RoomH / 2f - 0.5f;
+            to.x = Mathf.Clamp(to.x, c.x - hx, c.x + hx);
+            to.y = Mathf.Clamp(to.y, c.y - hy, c.y + hy);
+            rb.position = to;
+            transform.position = to;
+            invuln = Mathf.Max(invuln, 0.25f);
+            BlinkCooldown = BlinkCd;
+            Color bc = new Color(heroColor.r, heroColor.g, heroColor.b, 0.6f);
+            FadeSprite.Spawn(from, new Vector2(1.1f, 1.1f), bc, 0.3f, true);
+            FadeSprite.Spawn(to, new Vector2(1.4f, 1.4f), bc, 0.3f, true);
         }
         else
         {
@@ -364,17 +413,45 @@ public class HeroController : MonoBehaviour
                 heldHideT = f.cooldown * 0.85f;     // the axe is out of your hand until it comes back
                 break;
             case FnKind.Rain:
+            {
                 // aim a little ahead of a moving target
                 Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
                 Vector2 lead = trb != null ? trb.linearVelocity * 0.3f : Vector2.zero;
                 AreaStrike.Spawn((Vector2)target.transform.position + lead, f.aoe, f.duration, f.tick, f.damage, f.attrs, col);
                 break;
+            }
+            case FnKind.Chant:
+            {
+                // circle where the target will be when it bursts
+                Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
+                Vector2 lead = trb != null ? trb.linearVelocity * f.delay * 0.6f : Vector2.zero;
+                Blast.Spawn((Vector2)target.transform.position + lead, f.aoe, f.delay, f.damage, f.attrs, col);
+                StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+                break;
+            }
+            case FnKind.Deflect:
+                // a normal swing at an enemy also blocks (or, when charged, reflects) shots in front of it
+                DoArc(f, DeflectCharged ? new Color(1f, 0.85f, 0.3f) : col);
+                DeflectShots(f, col);
+                break;
+            case FnKind.Link:
+            {
+                // no projectile: a chain snaps from the hero to the target, then links its neighbours
+                FoeController.LinkAround(target, f.links, f.duration, f.dot, f.damage, f.attrs);
+                Vector2 from = transform.position;
+                Vector2 to = (Vector2)target.transform.position - from;
+                Color cc = col; cc.a = 0.9f;
+                FadeSprite.Spawn(from + to / 2f, new Vector2(to.magnitude, 0.18f), cc, 0.3f, false, Angle(to));
+                StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+                break;
+            }
         }
     }
 
     static Color AttackColor(FunctionDef f)
     {
-        return f.attrs.Count > 0 ? CombatData.AttrColor(f.attrs[f.attrs.Count - 1]) : Color.white;
+        if (f.attrs.Count > 0) return CombatData.AttrColor(f.attrs[f.attrs.Count - 1]);
+        return f.arcane ? CombatData.Arcane : Color.white;
     }
 
     static float Angle(Vector2 v) { return Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg; }
@@ -427,7 +504,171 @@ public class HeroController : MonoBehaviour
     void Shoot(FunctionDef f, Vector2 dir, Color col)
     {
         Vector2 origin = (Vector2)transform.position + dir.normalized * 0.6f;
-        BoltProjectile.Create(origin, dir, f.speed, f.damage, f.attrs, f.radius, true, col, f.pierce, f.aoe, f.look);
+        BoltProjectile b = BoltProjectile.Create(origin, dir, f.speed, f.damage, f.attrs, f.radius, true, col, f.pierce, f.aoe, f.look);
+        if (f.growth > 1f) b.SetGrowth(f.growth, f.range);
+        if (f.splash > 0f) b.SetSplash(f.splash, f.splashRadius, col);
+    }
+
+    // ---------------- Sorcerer: Staff ----------------
+    // the closest enemy shot within `dist` (null if none)
+    BoltProjectile IncomingShot(float dist)
+    {
+        Vector2 pos = transform.position;
+        BoltProjectile best = null;
+        float bestD = dist;
+        foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>())
+        {
+            if (b.Friendly) continue;
+            float d = Vector2.Distance(pos, b.transform.position);
+            if (d <= bestD) { bestD = d; best = b; }
+        }
+        return best;
+    }
+
+    // GUARD: swing toward the incoming shot (it can also hit enemies in that direction). Own cooldown, so
+    // one shooter is easy to block but several at once will get some shots through.
+    void Guard(FunctionDef f, BoltProjectile shot)
+    {
+        GuardCooldown = GuardCd;
+        Vector2 keepFace = Face;
+        Vector2 to = (Vector2)shot.transform.position - (Vector2)transform.position;
+        if (to.sqrMagnitude > 0.0001f) Face = to.normalized;
+        Color col = AttackColor(f);
+        DoArc(f, DeflectCharged ? new Color(1f, 0.85f, 0.3f) : col);
+        DeflectShots(f, col);
+        Face = keepFace;
+    }
+
+    // Deflect: enemy shots inside the swing's fan are blocked (destroyed) and charge it. When charged,
+    // they're sent back at the nearest enemy for 1.5x the swing's damage instead. Shots from behind get through.
+    void DeflectShots(FunctionDef f, Color col)
+    {
+        Vector2 pos = transform.position;
+        bool charged = DeflectCharged;
+        int n = 0;
+        foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>())
+        {
+            if (b.Friendly) continue;
+            Vector2 bp = b.transform.position;
+            Vector2 rel = bp - pos;
+            if (rel.magnitude > f.reach + 0.4f) continue;
+            if (Vector2.Angle(Face, rel) > f.arc * 0.5f) continue;
+
+            n++;
+            if (!charged)
+            {
+                FadeSprite.Spawn(bp, Vector2.one * 0.5f, new Color(1f, 1f, 1f, 0.7f), 0.15f, true);
+                Destroy(b.gameObject);
+                DeflectCount = Mathf.Min(DeflectCount + 1, BlocksToReflect);
+                continue;
+            }
+
+            FoeController aim = null;
+            float best = float.MaxValue;
+            foreach (FoeController foe in FoeController.All)
+            {
+                if (foe == null || foe.IsDead) continue;
+                float d = Vector2.Distance(bp, foe.transform.position);
+                if (d < best) { best = d; aim = foe; }
+            }
+            Vector2 dir = aim != null ? (Vector2)aim.transform.position - bp : bp - pos;
+            b.Reflect(dir, aim, f.damage * 1.5f, f.attrs, col);
+        }
+        if (charged && n > 0) DeflectCount = 0;
+        if (n > 0)
+            HudView.Float(transform.position + Vector3.up * 0.9f, charged ? (n > 1 ? "DEFLECT x" + n + "!" : "DEFLECT!") : "BLOCK",
+                          charged ? new Color(1f, 0.85f, 0.3f) : Color.white);
+    }
+
+    // Beam: a ray to the target that ticks every f.tick; damage ramps 1x -> 3x over f.duration while it stays on the same enemy
+    void UpdateBeam(FunctionDef f, float dt)
+    {
+        Vector2 pos = transform.position;
+        bool ok = Target != null && Vector2.Distance(pos, Target.transform.position) <= f.range + Target.radius;
+        if (!ok) { HideBeam(); beamTarget = null; beamTime = 0f; return; }
+
+        if (Target != beamTarget) { beamTarget = Target; beamTime = 0f; }
+        beamTime += dt;
+        float ramp = Mathf.Clamp01(beamTime / f.duration);
+
+        if (cd <= 0f)
+        {
+            cd = f.tick;
+            Target.Damage(f.damage * (1f + 2f * ramp), f.attrs);
+        }
+
+        if (beamSr == null)
+            beamSr = SpriteFactory.Make("Beam", SpriteFactory.Square, Color.white, Vector2.one, 14, null).GetComponent<SpriteRenderer>();
+        Vector2 to = (Vector2)Target.transform.position - pos;
+        beamSr.enabled = true;
+        beamSr.transform.position = pos + to / 2f;
+        beamSr.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(to.y, to.x) * Mathf.Rad2Deg);
+        beamSr.transform.localScale = new Vector3(to.magnitude, 0.08f + 0.14f * ramp + 0.03f * Mathf.Sin(Time.time * 40f), 1f);
+        Color c = AttackColor(f);
+        c.a = 0.55f + 0.4f * ramp;
+        beamSr.color = c;
+    }
+
+    void HideBeam()
+    {
+        if (beamSr != null) beamSr.enabled = false;
+    }
+
+    // ---------------- Sorcerer: Tome ----------------
+    // Arcane Barrage: one orb gathers every f.cooldown (up to f.count) and circles the hero;
+    // when all are there and an enemy is in range, they all fly at random nearby enemies
+    void UpdateBarrage(FunctionDef f)
+    {
+        Color col = AttackColor(f);
+        if (cd <= 0f && barrageOrbs.Count < f.count)
+        {
+            cd = f.cooldown;
+            // children of the hero, so they move with it instead of trailing behind
+            barrageOrbs.Add(SpriteFactory.Make("Orb", SpriteFactory.Circle, col, Vector2.one * f.radius * 2.2f, 13, transform)
+                                         .GetComponent<SpriteRenderer>());
+        }
+
+        // each orb has its own corner of a hexagon around the hero; the whole ring turns slowly
+        Vector2 pos = transform.position;
+        float spin = Time.time * 1.2f;
+        for (int i = 0; i < barrageOrbs.Count; i++)
+        {
+            float a = spin + i * Mathf.PI * 2f / f.count;
+            barrageOrbs[i].transform.localPosition = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * 1.1f;
+            barrageOrbs[i].color = col;
+        }
+
+        if (barrageOrbs.Count < f.count) return;
+
+        List<FoeController> near = new List<FoeController>();
+        foreach (FoeController foe in FoeController.All)
+            if (foe != null && !foe.IsDead && Vector2.Distance(pos, foe.transform.position) <= f.range + foe.radius) near.Add(foe);
+        if (near.Count == 0) return;
+
+        foreach (SpriteRenderer orb in barrageOrbs)
+        {
+            FoeController t = near[Random.Range(0, near.Count)];
+            Vector2 op = orb.transform.position;
+            BoltProjectile b = BoltProjectile.Create(op, op - pos, f.speed, f.damage, f.attrs, f.radius, true, col, 0, 0f, ShotLook.Orb);
+            b.SetHoming(t);
+            Destroy(orb.gameObject);
+        }
+        barrageOrbs.Clear();
+        cd = f.cooldown;
+        StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+    }
+
+    void ClearBarrage()
+    {
+        if (barrageOrbs.Count == 0) return;
+        foreach (SpriteRenderer orb in barrageOrbs) if (orb != null) Destroy(orb.gameObject);
+        barrageOrbs.Clear();
+    }
+
+    void OnDestroy()
+    {
+        ClearBarrage();
+        if (beamSr != null) Destroy(beamSr.gameObject);
     }
 
     // ---------------- taking damage ----------------
