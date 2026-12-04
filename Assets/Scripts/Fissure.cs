@@ -43,8 +43,17 @@ public class Fissure : MonoBehaviour
         {
             trailT = 0.025f;
             Vector2 jitter = new Vector2(-dir.y, dir.x) * Random.Range(-0.12f, 0.12f);
-            FadeSprite.Spawn(head + jitter, new Vector2(0.35f, 0.12f), new Color(0.35f, 0.27f, 0.2f, 0.9f), 0.6f, false,
-                             Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg + Random.Range(-25f, 25f));
+            Sprite[] cracks = PixelFx.Frames(Fx.Crack);
+            if (cracks != null)
+            {
+                // pixel cracks in the floor + dust thrown up along the way
+                FadeSprite.Spawn(head + jitter, Vector2.one * Random.Range(0.9f, 1.3f), Color.white, 0.7f, cracks[Random.Range(0, cracks.Length)],
+                                 Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg + Random.Range(-30f, 30f), false);
+                PixelFx.Dot(head + jitter, Random.insideUnitCircle * 0.8f, 1.2f, 0.45f, new Color(0.75f, 0.68f, 0.58f, 0.9f), new Color(0.5f, 0.45f, 0.4f, 0f), 0.14f, 0.05f);
+            }
+            else
+                FadeSprite.Spawn(head + jitter, new Vector2(0.35f, 0.12f), new Color(0.35f, 0.27f, 0.2f, 0.9f), 0.6f, false,
+                                 Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg + Random.Range(-25f, 25f));
         }
 
         // enemies the crack has passed: small hit + slow
@@ -70,8 +79,14 @@ public class Fissure : MonoBehaviour
             foe.Damage(damage, attrs);
             foe.Stun(stun);
         }
-        FadeSprite.Spawn(to, new Vector2(0.9f, 1.6f), new Color(0.75f, 0.62f, 0.45f, 0.9f), 0.2f, SpriteFactory.Spike, 90f, true);
-        RockPillar.Spawn(to, pillarLife);
+        if (PixelFx.Available)
+        {
+            if (attrs.Contains(Attr.Fire) || attrs.Contains(Attr.Frozen)) PixelFx.Burst(attrs, to, aoe, Color.white);   // flames / ice shatter
+            PixelFx.RockBurst(to, 10, 1f, attrs.Contains(Attr.Frozen));
+        }
+        else
+            FadeSprite.Spawn(to, new Vector2(0.9f, 1.6f), new Color(0.75f, 0.62f, 0.45f, 0.9f), 0.2f, SpriteFactory.Spike, 90f, true);
+        RockPillar.Spawn(to, pillarLife, attrs);
         Destroy(gameObject);
     }
 }

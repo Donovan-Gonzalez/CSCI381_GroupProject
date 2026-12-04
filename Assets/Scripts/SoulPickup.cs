@@ -17,6 +17,7 @@ public class SoulPickup : MonoBehaviour
         p.from = from;
         p.hero = hero;
         p.sr = SpriteFactory.Make("Wisp", SpriteFactory.Circle, CombatData.SoulColor, Vector2.one * 0.3f, 16, go.transform).GetComponent<SpriteRenderer>();
+        PixelFx.Dress(p.sr, Fx.Wisp, 0.6f, 10f);                     // a flickering pixel soul
     }
 
     void Update()
@@ -29,7 +30,10 @@ public class SoulPickup : MonoBehaviour
         Vector2 side = new Vector2(-(to - from).y, (to - from).x).normalized * Mathf.Sin(p * Mathf.PI) * 0.8f;   // swoops sideways
         transform.position = Vector2.Lerp(from, to, e) + side;
         if (Random.value < 0.5f)
-            FadeSprite.Spawn(transform.position, Vector2.one * 0.18f, new Color(CombatData.SoulColor.r, CombatData.SoulColor.g, CombatData.SoulColor.b, 0.5f), 0.2f, true);
+            if (PixelFx.Available)
+                PixelFx.Dot(transform.position, Random.insideUnitCircle * 0.3f, 0.5f, 0.35f, Color.Lerp(CombatData.SoulColor, Color.white, 0.5f), new Color(CombatData.SoulColor.r, CombatData.SoulColor.g, CombatData.SoulColor.b, 0f), 0.1f, 0.02f);
+            else
+                FadeSprite.Spawn(transform.position, Vector2.one * 0.18f, new Color(CombatData.SoulColor.r, CombatData.SoulColor.g, CombatData.SoulColor.b, 0.5f), 0.2f, true);
         if (p >= 1f) Destroy(gameObject);
     }
 }

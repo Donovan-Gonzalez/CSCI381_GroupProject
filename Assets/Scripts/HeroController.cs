@@ -38,13 +38,14 @@ public class HeroController : MonoBehaviour
     }
 
     public float maxHp = 100f;
-    public float moveSpeed = 5.5f;
+    public float moveSpeed = 7f;      // was 5.5: the bigger rooms need a faster hero
     public const float SurgeRate = 1.5f;   // attack-speed multiplier while Surge is active (was 1.7, feedback #2)
 
     public float hp;
     public HeroAbility ability;
     public string heroName;
     public Color heroColor;
+    Color bodyTint;               // what the body sprite is multiplied by (white when it has real pixel art)
     public CharacterDef Character { get; private set; }
 
     public readonly List<OwnedWeapon> Weapons = new List<OwnedWeapon>();
@@ -81,6 +82,9 @@ public class HeroController : MonoBehaviour
     FoeController beamTarget;
     float beamTime;
     SpriteRenderer beamSr;
+    BeamFx beamFx;                     // pixel energy beam (null = old flat line)
+    bool beamFxTried;
+    float heldScaleMul = 1f;        // pixel weapons are drawn at their own size
     readonly List<SpriteRenderer> barrageOrbs = new List<SpriteRenderer>();
     // Staff Deflect: a GUARD swing turns toward an incoming shot and blocks it (own cooldown).
     // Every BlocksToReflect blocked shots charge it; the next swing that catches shots sends them back.
@@ -158,6 +162,8 @@ public class HeroController : MonoBehaviour
         bodySr = SpriteFactory.Make("Body", heroTile != null ? heroTile : SpriteFactory.Circle, heroColor,
                                     heroTile != null ? new Vector2(1.5f, 1.5f) : new Vector2(0.8f, 0.8f), 10, transform)
                               .GetComponent<SpriteRenderer>();
+        // Pixel Crawler sprite (animated); stays white so the art keeps its own colors. No atlas file = old look.
+        bodyTint = PixelArt.DressHero(bodySr, heroName) ? Color.white : heroColor;
 
         // small pointer that shows where the auto-attack is aimed
         aimPivot = new GameObject("Aim").transform;
@@ -185,16 +191,19 @@ public class HeroController : MonoBehaviour
         if (wn == heldName) return;
         heldName = wn;
 
-        Sprite sp = SpriteFactory.Tile(SpriteFactory.WeaponTile(wn));
+        float pixelRot, pixelScale;
+        Sprite pixelSp = PixelFx.HeldWeapon(wn, out pixelRot, out pixelScale);     // staff, tome, banner, hammer
+        heldScaleMul = pixelSp != null ? pixelScale : 1f;
+        Sprite sp = pixelSp != null ? pixelSp : SpriteFactory.Tile(SpriteFactory.WeaponTile(wn));
         heldHasSprite = sp != null;
         held.SetActive(heldHasSprite);
         heldPointer.SetActive(!heldHasSprite);
         if (sp == null) return;
         heldSr.sprite = sp;
         heldSr.color = Color.white;
-        heldBaseRot = (wn == "Bow") ? 45f : -45f;     // the bow's belly faces forward; blades point their tip forward
+        heldBaseRot = pixelSp != null ? pixelRot : (wn == "Bow") ? 45f : -45f;     // the bow's belly faces forward; blades point their tip forward
         held.transform.localRotation = Quaternion.Euler(0f, 0f, heldBaseRot);
-        held.transform.localScale = Vector3.one * 1.3f;
+        held.transform.localScale = Vector3.one * 1.3f * heldScaleMul;
     }
 
     void StartWeaponAnim(int kind, float dur, float arc, float dir, float reach)
@@ -235,7 +244,7 @@ public class HeroController : MonoBehaviour
         }
         heldPivot.localRotation = Quaternion.Euler(0f, 0f, sweep);
         held.transform.localPosition = new Vector3(x, 0f, 0f);
-        held.transform.localScale = Vector3.one * scale;
+        held.transform.localScale = Vector3.one * scale * heldScaleMul;
     }
 
     // ---------------- progression (called by RoomDirector rewards) ----------------
@@ -374,7 +383,7 @@ public class HeroController : MonoBehaviour
         UpdateSoulWisps(eq.id == CombatData.SoulBanner);
 
         // ----- color feedback -----
-        bodySr.color = flash > 0f ? Color.white : (invuln > 0f ? Color.Lerp(heroColor, Color.red, 0.5f) : heroColor);
+        bodySr.color = flash > 0f ? Color.white : (invuln > 0f ? Color.Lerp(bodyTint, Color.red, 0.5f) : bodyTint);
     }
 
     FoeController FindTarget()
@@ -403,7 +412,8 @@ public class HeroController : MonoBehaviour
             dashT = 0.14f;
             invuln = Mathf.Max(invuln, 0.22f);
             SinceDash = 0f;
-            FadeSprite.Spawn(transform.position, new Vector2(1f, 1f), new Color(heroColor.r, heroColor.g, heroColor.b, 0.5f), 0.25f, true);
+            if (!PixelFx.Play(Fx.Dust, transform.position, 1.1f, new Color(1f, 1f, 1f, 0.8f), 14f, 9))
+                FadeSprite.Spawn(transform.position, new Vector2(1f, 1f), new Color(heroColor.r, heroColor.g, heroColor.b, 0.5f), 0.25f, true);
         }
         else if (ability == HeroAbility.Blink)
         {
@@ -421,8 +431,17 @@ public class HeroController : MonoBehaviour
             invuln = Mathf.Max(invuln, 0.25f);
             BlinkCooldown = BlinkCd;
             Color bc = new Color(heroColor.r, heroColor.g, heroColor.b, 0.6f);
-            FadeSprite.Spawn(from, new Vector2(1.1f, 1.1f), bc, 0.3f, true);
-            FadeSprite.Spawn(to, new Vector2(1.4f, 1.4f), bc, 0.3f, true);
+            Color bpx = new Color(heroColor.r, heroColor.g, heroColor.b, 0.95f);
+            if (PixelFx.Play(Fx.MagicBurst, from, 1.5f, bpx, 18f, 18) == null)
+            {
+                FadeSprite.Spawn(from, new Vector2(1.1f, 1.1f), bc, 0.3f, true);
+                FadeSprite.Spawn(to, new Vector2(1.4f, 1.4f), bc, 0.3f, true);
+            }
+            else
+            {
+                PixelFx.Play(Fx.MagicBurst, to, 1.9f, bpx, 18f, 18);
+                PixelFx.Frost(to, 4, 1f);        // sparkles where you land
+            }
         }
         else
         {
@@ -470,22 +489,22 @@ public class HeroController : MonoBehaviour
                 heldHideT = f.cooldown * 0.85f;     // the axe is out of your hand until it comes back
                 break;
             case FnKind.Rain:
-            {
-                // aim a little ahead of a moving target
-                Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
-                Vector2 lead = trb != null ? trb.linearVelocity * 0.3f : Vector2.zero;
-                AreaStrike.Spawn((Vector2)target.transform.position + lead, f.aoe, f.duration, f.tick, f.damage, f.attrs, col);
-                break;
-            }
+                {
+                    // aim a little ahead of a moving target
+                    Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
+                    Vector2 lead = trb != null ? trb.linearVelocity * 0.3f : Vector2.zero;
+                    AreaStrike.Spawn((Vector2)target.transform.position + lead, f.aoe, f.duration, f.tick, f.damage, f.attrs, col);
+                    break;
+                }
             case FnKind.Chant:
-            {
-                // circle where the target will be when it bursts
-                Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
-                Vector2 lead = trb != null ? trb.linearVelocity * f.delay * 0.6f : Vector2.zero;
-                Blast.Spawn((Vector2)target.transform.position + lead, f.aoe, f.delay, f.damage, f.attrs, col);
-                StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
-                break;
-            }
+                {
+                    // circle where the target will be when it bursts
+                    Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
+                    Vector2 lead = trb != null ? trb.linearVelocity * f.delay * 0.6f : Vector2.zero;
+                    Blast.Spawn((Vector2)target.transform.position + lead, f.aoe, f.delay, f.damage, f.attrs, col);
+                    StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+                    break;
+                }
             case FnKind.Deflect:
                 // a normal swing at an enemy also blocks (or, when charged, reflects) shots in front of it
                 DoArc(f, DeflectCharged ? new Color(1f, 0.85f, 0.3f) : col);
@@ -497,89 +516,91 @@ public class HeroController : MonoBehaviour
                 StartWeaponAnim(2, 0.2f, 0f, 0f, 0.3f);
                 break;
             case FnKind.RockSpike:
-            {
-                // the crack runs from the hero to just in front of the enemy, where the pillar bursts up
-                Vector2 from = transform.position;
-                Vector2 tp = target.transform.position;
-                Vector2 dir = (tp - from).sqrMagnitude > 0.0001f ? (tp - from).normalized : Face;
-                float dist = Vector2.Distance(from, tp);
-                float stop = Mathf.Max(1.2f, dist - target.radius - 0.55f);
-                Fissure.Spawn(from + dir * 0.4f, from + dir * stop, f.crack, f.damage, f.stun, f.aoe, f.duration, f.attrs);
-                StartWeaponAnim(2, 0.2f, 0f, 0f, 0.3f);
-                break;
-            }
+                {
+                    // the crack runs from the hero to just in front of the enemy, where the pillar bursts up
+                    Vector2 from = transform.position;
+                    Vector2 tp = target.transform.position;
+                    Vector2 dir = (tp - from).sqrMagnitude > 0.0001f ? (tp - from).normalized : Face;
+                    float dist = Vector2.Distance(from, tp);
+                    float stop = Mathf.Max(1.2f, dist - target.radius - 0.55f);
+                    Fissure.Spawn(from + dir * 0.4f, from + dir * stop, f.crack, f.damage, f.stun, f.aoe, f.duration, f.attrs);
+                    StartWeaponAnim(2, 0.2f, 0f, 0f, 0.3f);
+                    break;
+                }
             case FnKind.Revolver:
-            {
-                // 6 quick shots; the last one crits, then the reload is the cooldown (so Surge speeds it up too)
-                bool last = Ammo <= 1;
-                FunctionDef shot = f;
-                if (last) { shot = f.Clone(); shot.damage *= 2f; }
-                Shoot(shot, Face, last ? new Color(1f, 0.85f, 0.3f) : col);
-                StartWeaponAnim(3, 0.1f, 0f, 0f, 0f);
-                Ammo--;
-                drumMask &= ~(1 << (drumSteps % 6));     // the chamber at the top is now empty; the drum turns
-                drumSteps++;
-                if (Ammo <= 0)
                 {
-                    reloading = true;
-                    reloadLoaded = 0;
-                    reloadDur = f.duration;
-                    cd = f.duration;
-                    HudView.Float(transform.position + Vector3.up * 0.9f, "RELOAD", new Color(0.8f, 0.8f, 0.85f));
+                    // 6 quick shots; the last one crits, then the reload is the cooldown (so Surge speeds it up too)
+                    bool last = Ammo <= 1;
+                    FunctionDef shot = f;
+                    if (last) { shot = f.Clone(); shot.damage *= 2f; }
+                    Shoot(shot, Face, last ? new Color(1f, 0.85f, 0.3f) : col);
+                    StartWeaponAnim(3, 0.1f, 0f, 0f, 0f);
+                    Ammo--;
+                    drumMask &= ~(1 << (drumSteps % 6));     // the chamber at the top is now empty; the drum turns
+                    drumSteps++;
+                    if (Ammo <= 0)
+                    {
+                        reloading = true;
+                        reloadLoaded = 0;
+                        reloadDur = f.duration;
+                        cd = f.duration;
+                        HudView.Float(transform.position + Vector3.up * 0.9f, "RELOAD", new Color(0.8f, 0.8f, 0.85f));
+                    }
+                    break;
                 }
-                break;
-            }
             case FnKind.Bomb:
-            {
-                Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
-                Vector2 lead = trb != null ? trb.linearVelocity * (f.flight + f.delay) * 0.6f : Vector2.zero;
-                Vector2 at = (Vector2)target.transform.position + lead;
-                BombThrow.Spawn((Vector2)transform.position + Face * 0.4f, at, f.flight, f.delay, f.damage, f.aoe, f.attrs, col);
-                StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
-                break;
-            }
-            case FnKind.Bomber:
-            {
-                // shadow glides over the line; each explosion's circle shows, then they go off one after another
-                Vector2 from = transform.position;
-                Vector2 dir = Face;
-                Vector2 end = from + dir * f.spread * (f.count + 0.5f);
-                BomberShadow.Spawn(from, end, f.delay + f.tick * f.count);
-                for (int i = 0; i < f.count; i++)
-                    Blast.Spawn(from + dir * f.spread * (i + 1), f.aoe, f.delay + f.tick * i, f.damage, f.attrs, col);
-                break;
-            }
-            case FnKind.Curse:
-            {
-                // prefer an enemy in range that isn't cursed yet; souls make it last longer (+1s each, max 3)
-                FoeController pick = target;
-                float best = float.MaxValue;
-                foreach (FoeController foe in FoeController.All)
                 {
-                    if (foe == null || foe.IsDead || foe.IsCursed) continue;
-                    float d = Vector2.Distance(transform.position, foe.transform.position);
-                    if (d <= f.range + foe.radius && d < best) { best = d; pick = foe; }
+                    Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
+                    Vector2 lead = trb != null ? trb.linearVelocity * (f.flight + f.delay) * 0.6f : Vector2.zero;
+                    Vector2 at = (Vector2)target.transform.position + lead;
+                    BombThrow.Spawn((Vector2)transform.position + Face * 0.4f, at, f.flight, f.delay, f.damage, f.aoe, f.attrs, col);
+                    StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
+                    break;
                 }
-                pick.Damage(f.damage, f.attrs);
-                pick.Curse(f.duration + SoulCurseTime * Souls, f.attrs.Contains(Attr.Fire), f.attrs.Contains(Attr.Frozen), f.dot);
-                Vector2 from = transform.position;
-                Vector2 to = (Vector2)pick.transform.position - from;
-                Color cc = col; cc.a = 0.7f;
-                FadeSprite.Spawn(from + to / 2f, new Vector2(to.magnitude, 0.1f), cc, 0.25f, false, Angle(to));
-                StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
-                break;
-            }
+            case FnKind.Bomber:
+                {
+                    // shadow glides over the line; each explosion's circle shows, then they go off one after another
+                    Vector2 from = transform.position;
+                    Vector2 dir = Face;
+                    Vector2 end = from + dir * f.spread * (f.count + 0.5f);
+                    BomberShadow.Spawn(from, end, f.delay + f.tick * f.count);
+                    for (int i = 0; i < f.count; i++)
+                        Blast.Spawn(from + dir * f.spread * (i + 1), f.aoe, f.delay + f.tick * i, f.damage, f.attrs, col);
+                    break;
+                }
+            case FnKind.Curse:
+                {
+                    // prefer an enemy in range that isn't cursed yet; souls make it last longer (+1s each, max 3)
+                    FoeController pick = target;
+                    float best = float.MaxValue;
+                    foreach (FoeController foe in FoeController.All)
+                    {
+                        if (foe == null || foe.IsDead || foe.IsCursed) continue;
+                        float d = Vector2.Distance(transform.position, foe.transform.position);
+                        if (d <= f.range + foe.radius && d < best) { best = d; pick = foe; }
+                    }
+                    pick.Damage(f.damage, f.attrs);
+                    pick.Curse(f.duration + SoulCurseTime * Souls, f.attrs.Contains(Attr.Fire), f.attrs.Contains(Attr.Frozen), f.dot);
+                    Vector2 from = transform.position;
+                    Vector2 to = (Vector2)pick.transform.position - from;
+                    Color cc = col; cc.a = 0.7f;
+                    if (!BeamFx.Flash(from, pick.transform.position, col, BeamFx.StyleOf(f.attrs, true), 0.35f, 0.4f))
+                        FadeSprite.Spawn(from + to / 2f, new Vector2(to.magnitude, 0.1f), cc, 0.25f, false, Angle(to));
+                    StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+                    break;
+                }
             case FnKind.Link:
-            {
-                // no projectile: a chain snaps from the hero to the target, then links its neighbours
-                FoeController.LinkAround(target, f.links, f.duration, f.dot, f.damage, f.attrs);
-                Vector2 from = transform.position;
-                Vector2 to = (Vector2)target.transform.position - from;
-                Color cc = col; cc.a = 0.9f;
-                FadeSprite.Spawn(from + to / 2f, new Vector2(to.magnitude, 0.18f), cc, 0.3f, false, Angle(to));
-                StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
-                break;
-            }
+                {
+                    // no projectile: a chain snaps from the hero to the target, then links its neighbours
+                    FoeController.LinkAround(target, f.links, f.duration, f.dot, f.damage, f.attrs);
+                    Vector2 from = transform.position;
+                    Vector2 to = (Vector2)target.transform.position - from;
+                    Color cc = col; cc.a = 0.9f;
+                    if (!BeamFx.Flash(from, target.transform.position, col, BeamFx.StyleOf(f.attrs, false), 0.4f, 0.6f))
+                        FadeSprite.Spawn(from + to / 2f, new Vector2(to.magnitude, 0.18f), cc, 0.3f, false, Angle(to));
+                    StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+                    break;
+                }
         }
     }
 
@@ -609,7 +630,7 @@ public class HeroController : MonoBehaviour
         // blade sweep from one side of the fan to the other; consecutive swings alternate direction
         col.a = f.arc >= 360f ? 0.55f : 0.75f;
         int sd = f.arc >= 360f ? 1 : swingDir;
-        SwingFx.Spawn(transform, Angle(Face), f.arc, f.reach, col, sd);
+        SwingFx.Spawn(transform, Angle(Face), f.arc, f.reach, col, sd, f.attrs);
         StartWeaponAnim(1, f.arc >= 360f ? 0.22f : 0.16f, f.arc, sd, f.reach);
         swingDir = -swingDir;
     }
@@ -633,14 +654,17 @@ public class HeroController : MonoBehaviour
         // sharp spike shooting out from the hero toward the target (wide at the base, needle tip at full reach)
         StartWeaponAnim(2, 0.22f, 0f, 0f, f.reach);
         col.a = 0.85f;
-        FadeSprite.Spawn(pos + Face * f.reach * 0.5f, new Vector2(f.reach, f.width * 2.6f), col, 0.14f,
-                         SpriteFactory.Spike, Angle(Face), true);
+        if (!BeamFx.Flash(pos + Face * 0.3f, pos + Face * f.reach, col, BeamFx.StyleOf(f.attrs, false), 0.16f, 0.2f))      // a pixel streak shooting out
+            FadeSprite.Spawn(pos + Face * f.reach * 0.5f, new Vector2(f.reach, f.width * 2.6f), col, 0.14f,
+                             SpriteFactory.Spike, Angle(Face), true);
     }
 
     void Shoot(FunctionDef f, Vector2 dir, Color col)
     {
         Vector2 origin = (Vector2)transform.position + dir.normalized * 0.6f;
-        BoltProjectile b = BoltProjectile.Create(origin, dir, f.speed, f.damage, f.attrs, f.radius, true, col, f.pierce, f.aoe, f.look);
+        ShotLook look = f.kind == FnKind.Revolver ? ShotLook.Bullet : f.look;      // the revolver fires real bullets
+        if (f.kind == FnKind.Revolver) PixelFx.MuzzleFlash(origin, dir);
+        BoltProjectile b = BoltProjectile.Create(origin, dir, f.speed, f.damage, f.attrs, f.radius, true, col, f.pierce, f.aoe, look);
         if (f.growth > 1f) b.SetGrowth(f.growth, f.range);
         if (f.splash > 0f) b.SetSplash(f.splash, f.splashRadius, col);
     }
@@ -693,7 +717,8 @@ public class HeroController : MonoBehaviour
             n++;
             if (!charged)
             {
-                FadeSprite.Spawn(bp, Vector2.one * 0.5f, new Color(1f, 1f, 1f, 0.7f), 0.15f, true);
+                if (PixelFx.Play(Fx.HitSpark, bp, 1.3f, Color.white, 18f, 18) == null)
+                    FadeSprite.Spawn(bp, Vector2.one * 0.5f, new Color(1f, 1f, 1f, 0.7f), 0.15f, true);
                 Destroy(b.gameObject);
                 DeflectCount = Mathf.Min(DeflectCount + 1, BlocksToReflect);
                 continue;
@@ -733,6 +758,8 @@ public class HeroController : MonoBehaviour
             Target.Damage(f.damage * (1f + 2f * ramp), f.attrs);
         }
 
+        if (ShowPixelBeam(pos + Face * 0.6f, Target.transform.position, AttackColor(f), BeamFx.StyleOf(f.attrs, false), ramp)) return;   // hotter the longer it stays locked on
+
         if (beamSr == null)
             beamSr = SpriteFactory.Make("Beam", SpriteFactory.Square, Color.white, Vector2.one, 14, null).GetComponent<SpriteRenderer>();
         Vector2 to = (Vector2)Target.transform.position - pos;
@@ -745,8 +772,20 @@ public class HeroController : MonoBehaviour
         beamSr.color = c;
     }
 
+    BeamStyle tetherStyle = BeamStyle.Soul;
+
+    // pixel beam shared by Beam and Soul Drain (they never run together). false = no pixel art, draw the old line
+    bool ShowPixelBeam(Vector2 a, Vector2 b, Color color, BeamStyle style, float intensity)
+    {
+        if (beamFx == null && !beamFxTried) { beamFx = BeamFx.Create(null); beamFxTried = true; }
+        if (beamFx == null) return false;
+        beamFx.Show(a, b, color, style, intensity);
+        return true;
+    }
+
     void HideBeam()
     {
+        if (beamFx != null) beamFx.Hide();
         if (beamSr != null) beamSr.enabled = false;
     }
 
@@ -760,8 +799,12 @@ public class HeroController : MonoBehaviour
         {
             cd = f.cooldown;
             // children of the hero, so they move with it instead of trailing behind
-            barrageOrbs.Add(SpriteFactory.Make("Orb", SpriteFactory.Circle, col, Vector2.one * f.radius * 2.2f, 13, transform)
-                                         .GetComponent<SpriteRenderer>());
+            {
+                SpriteRenderer o = SpriteFactory.Make("Orb", SpriteFactory.Circle, col, Vector2.one * f.radius * 2.2f, 13, transform)
+                                                .GetComponent<SpriteRenderer>();
+                PixelFx.Dress(o, Fx.Orb, f.radius * 5f, 10f);         // glowing pixel orb
+                barrageOrbs.Add(o);
+            }
         }
 
         // each orb has its own corner of a hexagon around the hero; the whole ring turns slowly
@@ -842,7 +885,8 @@ public class HeroController : MonoBehaviour
             BoltProjectile b = BoltProjectile.Create(from, from - pos, 10f, dmg, f.attrs, full ? 0.28f : 0.2f, true, col, 0, 0f, ShotLook.Orb);
             b.SetHoming(near[i % near.Count]);
         }
-        FadeSprite.Spawn(pos, Vector2.one * 3f, new Color(col.r, col.g, col.b, 0.45f), 0.35f, SpriteFactory.Circle, 0f, true);
+        if (PixelFx.Play(Fx.MagicBurst, pos, 3.2f, new Color(col.r, col.g, col.b, 0.95f), 14f, 18) == null)
+            FadeSprite.Spawn(pos, Vector2.one * 3f, new Color(col.r, col.g, col.b, 0.45f), 0.35f, SpriteFactory.Circle, 0f, true);
         HudView.Float(transform.position + Vector3.up * 1.4f, full ? "SOUL BURST!!" : "Soul Burst x" + Souls, col);
         Souls = 0;
     }
@@ -853,8 +897,12 @@ public class HeroController : MonoBehaviour
     {
         int want = show ? Souls : 0;
         while (soulWisps.Count < want)
-            soulWisps.Add(SpriteFactory.Make("Soul", SpriteFactory.Circle, CombatData.SoulColor, Vector2.one * 0.22f, 13, transform)
-                                       .GetComponent<SpriteRenderer>());
+        {
+            SpriteRenderer w = SpriteFactory.Make("Soul", SpriteFactory.Circle, CombatData.SoulColor, Vector2.one * 0.22f, 13, transform)
+                                            .GetComponent<SpriteRenderer>();
+            PixelFx.Dress(w, Fx.Wisp, 0.55f, 9f);                 // a flickering pixel soul
+            soulWisps.Add(w);
+        }
         while (soulWisps.Count > want)
         {
             SpriteRenderer w = soulWisps[soulWisps.Count - 1];
@@ -880,12 +928,15 @@ public class HeroController : MonoBehaviour
 
     // ---------------- Soul Drain shield bubble ----------------
     // more solid the fuller the shield; flashes when hit; Fire shield = orange-red with flickering flames
+    float rimBase = 1.6f;      // scale that makes the shield rim 1.6 units across (smaller for the pixel ring picture)
+
     void UpdateBubble(float dt)
     {
         if (bubble == null)
         {
             bubbleRim = SpriteFactory.Make("ShieldRim", SpriteFactory.Circle, Color.clear, Vector2.one * 1.6f, 11, transform).GetComponent<SpriteRenderer>();
             bubble = SpriteFactory.Make("Shield", SpriteFactory.Circle, Color.clear, Vector2.one * 1.4f, 11, transform).GetComponent<SpriteRenderer>();
+            if (PixelFx.Dress(bubbleRim, Fx.Ring, 1.6f, 0)) rimBase = 0.4f;      // the shield edge is a pixel ring
         }
         if (bubbleFlash > 0f) bubbleFlash -= dt;
         bool on = Shield > 0f;
@@ -900,9 +951,10 @@ public class HeroController : MonoBehaviour
         if (shieldBurns)       // flames: the rim flickers and wobbles in size
         {
             rim.a *= 0.6f + 0.4f * Random.value;
-            bubbleRim.transform.localScale = Vector3.one * (1.6f + 0.12f * Random.value);
+            bubbleRim.transform.localScale = Vector3.one * (rimBase + 0.12f * rimBase / 1.6f * Random.value);
+            if (Random.value < 0.25f) PixelFx.Embers(transform.position, 1, 0.8f);
         }
-        else bubbleRim.transform.localScale = Vector3.one * 1.6f;
+        else bubbleRim.transform.localScale = Vector3.one * rimBase;
         if (bubbleFlash > 0f) { fill = Color.Lerp(fill, Color.white, 0.6f); fill.a = 0.55f; }
         bubble.color = fill;
         bubbleRim.color = rim;
@@ -913,6 +965,11 @@ public class HeroController : MonoBehaviour
     {
         Vector2 p = transform.position;
         Color c = shieldBurns ? new Color(1f, 0.45f, 0.2f) : CombatData.SoulColor;
+        if (PixelFx.Burst(shieldBurns ? new List<Attr> { Attr.Fire } : null, p, 1.2f, c))
+        {
+            HudView.Float(transform.position + Vector3.up * 1.4f, "SHIELD BROKEN", c);
+            return;
+        }
         FadeSprite.Spawn(p, Vector2.one * 2f, new Color(c.r, c.g, c.b, 0.5f), 0.3f, SpriteFactory.Circle, 0f, true);
         for (int i = 0; i < 8; i++)
         {
@@ -1019,6 +1076,7 @@ public class HeroController : MonoBehaviour
             drainTime = -1f;            // the next freeze is 3s later (1s frozen + 2s draining)
         }
 
+        tetherStyle = BeamFx.StyleOf(f.attrs, true);
         DrawTether(pos, Target.transform.position, AttackColor(f), 0.07f);
     }
 
@@ -1056,6 +1114,7 @@ public class HeroController : MonoBehaviour
     // a line from a to b (shared by Beam and Soul Drain)
     void DrawTether(Vector2 a, Vector2 b, Color c, float width)
     {
+        if (ShowPixelBeam(a, b, c, tetherStyle, Mathf.Clamp01(drainTime / 2f))) return;
         if (beamSr == null)
             beamSr = SpriteFactory.Make("Beam", SpriteFactory.Square, Color.white, Vector2.one, 14, null).GetComponent<SpriteRenderer>();
         Vector2 to = b - a;

@@ -16,6 +16,7 @@ public class AreaStrike : MonoBehaviour
     Color color;
     SpriteRenderer marker;
     SpriteRenderer rim;
+    bool pixel;
 
     public static void Spawn(Vector2 pos, float radius, float duration, float tick, float damage, List<Attr> attrs, Color color)
     {
@@ -34,6 +35,7 @@ public class AreaStrike : MonoBehaviour
         // filled zone + a slightly bigger ring so the edge is easy to read
         a.rim = SpriteFactory.Make("Rim", SpriteFactory.Circle, new Color(color.r, color.g, color.b, 0.35f),
                                    Vector2.one * (radius * 2f + 0.12f), 2, go.transform).GetComponent<SpriteRenderer>();
+        a.pixel = PixelFx.Dress(a.rim, Fx.RuneCircle, radius * 2f + 0.3f, 0);      // a pixel rune circle on the ground
         a.marker = SpriteFactory.Make("Zone", SpriteFactory.Circle, new Color(0.05f, 0.05f, 0.08f, 0.55f),
                                       Vector2.one * radius * 2f, 3, go.transform).GetComponent<SpriteRenderer>();
     }
@@ -49,7 +51,8 @@ public class AreaStrike : MonoBehaviour
         float fadeOut = Mathf.Clamp01((duration - t) / 0.3f);
         float pulse = 1f - Mathf.Clamp01(tickT / tick);
         float k = fadeIn * fadeOut;
-        rim.color = new Color(color.r, color.g, color.b, (0.3f + 0.35f * pulse) * k);
+        if (pixel) rim.transform.Rotate(0f, 0f, -20f * dt);
+        rim.color = new Color(color.r, color.g, color.b, (pixel ? 0.7f + 0.3f * pulse : 0.3f + 0.35f * pulse) * k);
         marker.color = new Color(color.r * 0.25f, color.g * 0.25f, color.b * 0.25f, 0.5f * k);
 
         // falling arrow streaks the whole time
@@ -58,7 +61,8 @@ public class AreaStrike : MonoBehaviour
         {
             streakT = 0.05f;
             Vector2 p = (Vector2)transform.position + Random.insideUnitCircle * radius * 0.9f;
-            FadeSprite.Spawn(p, new Vector2(0.06f, 0.45f), new Color(color.r, color.g, color.b, 0.85f), 0.18f, false);
+            if (pixel) PixelFx.FallingArrow(p, Color.Lerp(Color.white, color, 0.4f));      // real arrows dropping from above
+            else FadeSprite.Spawn(p, new Vector2(0.06f, 0.45f), new Color(color.r, color.g, color.b, 0.85f), 0.18f, false);
         }
 
         // damage ticks

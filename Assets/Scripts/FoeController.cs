@@ -19,10 +19,13 @@ public class FoeController : MonoBehaviour
     public float radius;
     public int phase;
     public bool IsDead { get { return dead; } }
+    public bool Burning { get { return burnT > 0f; } }                    // for the flame effect
+    public bool Chilled { get { return slowT > 0f || (stunT > 0f && frozenLook); } }   // for the ice effect
 
     HeroController hero;
     Rigidbody2D rb;
     SpriteRenderer bodySr;
+    Color flashColor = Color.white;     // body color while hit-flashing
     SpriteRenderer auraSr;
     Color baseColor;
 
@@ -36,6 +39,7 @@ public class FoeController : MonoBehaviour
     Vector2 lockedAim;              // Archer: direction locked in when the wind-up starts (shown by the aim line)
     Vector2 knockVel; float knockT; // short push from heavy melee hits (feedback #10)
     SpriteRenderer aimLine;         // Archer telegraph (feedback #15)
+    float castRingK = 1f;           // 1 for the old circle, 1/3 for the pixel rune circle
     SpriteRenderer castRing;        // Mage telegraph: magic circle under its feet while it charges (feedback #15)
 
     // Soul Link (Sorcerer Tome): linked enemies take a share of each other's damage
@@ -47,6 +51,8 @@ public class FoeController : MonoBehaviour
     float linkT;
     FoeController linkAnchor;       // the enemy the chain was cast on; the others draw their chain to it
     SpriteRenderer linkLine;
+    BeamFx linkFx;                  // pixel chain (null = old flat line)
+    BeamStyle linkStyle = BeamStyle.Arcane;
     float linkDps, linkTick;        // damage over time while chained
 
     // control effects from the hero's weapons
@@ -125,6 +131,8 @@ public class FoeController : MonoBehaviour
         bodySr = SpriteFactory.Make("Body", foeTile != null ? foeTile : SpriteFactory.Circle, baseColor,
                                     Vector2.one * radius * (foeTile != null ? 2.6f : 2f), 10, transform)
                               .GetComponent<SpriteRenderer>();
+        // Pixel Crawler sprite (animated, faces the hero). Stays white so the art keeps its own colors; hits flash red.
+        if (PixelArt.DressFoe(bodySr, t)) { baseColor = Color.white; flashColor = new Color(1f, 0.5f, 0.5f); gameObject.AddComponent<StatusFx>().Setup(this); }
 
         // telegraphs (hidden until the enemy winds up a shot)
         if (t == FoeType.Archer)
@@ -137,6 +145,7 @@ public class FoeController : MonoBehaviour
         {
             castRing = SpriteFactory.Make("CastRing", SpriteFactory.Circle, new Color(0.8f, 0.45f, 1f, 0.35f), Vector2.one * radius * 3f, 8, transform)
                                     .GetComponent<SpriteRenderer>();
+            if (PixelFx.Dress(castRing, Fx.RuneCircle, radius * 3f, 0)) castRingK = 1f / 3f;      // the rune circle picture is 3 units across
             castRing.enabled = false;
         }
 
@@ -225,102 +234,102 @@ public class FoeController : MonoBehaviour
             if (NearWall(pos, 0.9f)) vel = (new Vector2(-dir.y, dir.x) * strafeDir + OutOfWall(pos)).normalized * speed;
         }
         else switch (type)
-        {
-            case FoeType.Brute:
-                vel = dir * speed;
-                TryContact(pos, dist, 12f, 0.8f);
-                break;
-
-            case FoeType.Archer:
             {
-                // feedback #15: circle around the hero instead of backing into a corner,
-                // and flash + show an aim line before every shot
-                Vector2 side = new Vector2(-dir.y, dir.x) * strafeDir;
-                if (NearWall(pos, 0.9f) && Vector2.Dot(side, OutOfWall(pos)) < 0f) strafeDir = -strafeDir;   // slide the other way along the wall
-                side = new Vector2(-dir.y, dir.x) * strafeDir;
+                case FoeType.Brute:
+                    vel = dir * speed;
+                    TryContact(pos, dist, 12f, 0.8f);
+                    break;
 
-                if (windingUp)
-                {
-                    vel = side * speed * 0.25f;          // nearly stands still while aiming
-                    windupT -= dt;
-                    flash = 0.05f;
-                    if (windupT <= 0f)
+                case FoeType.Archer:
                     {
-                        windingUp = false;
-                        aimLine.enabled = false;
-                        BoltProjectile.Spawn(pos + lockedAim * (radius + 0.2f), lockedAim, 7f, 8f, null, 0.12f, false, new Color(0.5f, 0.9f, 0.5f), 0, 0f).SetSource(this);
-                        shootT = 1.7f;
-                        if (Random.value < 0.4f) strafeDir = -strafeDir;
-                    }
-                    else ShowAimLine(dist);
-                }
-                else
-                {
-                    if (dist < 4f) vel = (side * 0.85f - dir * 0.5f).normalized * speed;        // back off while circling
-                    else if (dist > 6f) vel = (dir * 0.8f + side * 0.4f).normalized * speed;   // close in while circling
-                    else vel = side * speed * 0.6f;
+                        // feedback #15: circle around the hero instead of backing into a corner,
+                        // and flash + show an aim line before every shot
+                        Vector2 side = new Vector2(-dir.y, dir.x) * strafeDir;
+                        if (NearWall(pos, 0.9f) && Vector2.Dot(side, OutOfWall(pos)) < 0f) strafeDir = -strafeDir;   // slide the other way along the wall
+                        side = new Vector2(-dir.y, dir.x) * strafeDir;
 
-                    shootT -= dt;
-                    if (shootT <= 0f && dist < 11f)
-                    {
-                        windingUp = true;
-                        windupT = ArcherWindup;
-                        lockedAim = dir;                  // the shot goes where the line points: step out of it!
-                        aimLine.enabled = true;
-                        ShowAimLine(dist);
-                    }
-                }
-                break;
-            }
+                        if (windingUp)
+                        {
+                            vel = side * speed * 0.25f;          // nearly stands still while aiming
+                            windupT -= dt;
+                            flash = 0.05f;
+                            if (windupT <= 0f)
+                            {
+                                windingUp = false;
+                                aimLine.enabled = false;
+                                BoltProjectile.Create(pos + lockedAim * (radius + 0.2f), lockedAim, 7f, 8f, null, 0.12f, false, new Color(0.5f, 0.9f, 0.5f), 0, 0f, ShotLook.Arrow).SetSource(this);
+                                shootT = 1.7f;
+                                if (Random.value < 0.4f) strafeDir = -strafeDir;
+                            }
+                            else ShowAimLine(dist);
+                        }
+                        else
+                        {
+                            if (dist < 4f) vel = (side * 0.85f - dir * 0.5f).normalized * speed;        // back off while circling
+                            else if (dist > 6f) vel = (dir * 0.8f + side * 0.4f).normalized * speed;   // close in while circling
+                            else vel = side * speed * 0.6f;
 
-            case FoeType.Mage:
-                // feedback #15: stays far away (9-11), charges ~0.9s with a magic circle under its feet;
-                // only a MELEE hit interrupts the cast (see Damage)
-                if (windingUp)
-                {
-                    windupT -= dt;                       // stands still and flashes before firing (telegraph)
-                    flash = 0.05f;
-                    float p = 1f - Mathf.Clamp01(windupT / MageWindup);
-                    castRing.transform.localScale = Vector3.one * radius * (3.6f - 1.2f * p);   // the circle closes in as it charges
-                    castRing.color = new Color(0.8f, 0.45f, 1f, 0.3f + 0.4f * p);
-                    if (windupT <= 0f)
-                    {
-                        windingUp = false;
-                        castRing.enabled = false;
-                        // near-perfect accuracy: lead the target
-                        float orbSpeed = 8f;
-                        Vector2 predicted = hpos + hero.Velocity * (dist / orbSpeed);
-                        Vector2 aim = (predicted - pos).normalized;
-                        BoltProjectile.Spawn(pos + aim * (radius + 0.2f), aim, orbSpeed, 14f, null, 0.22f, false, new Color(0.8f, 0.5f, 1f), 0, 0f).SetSource(this);
-                        shootT = 2.3f;
+                            shootT -= dt;
+                            if (shootT <= 0f && dist < 11f)
+                            {
+                                windingUp = true;
+                                windupT = ArcherWindup;
+                                lockedAim = dir;                  // the shot goes where the line points: step out of it!
+                                aimLine.enabled = true;
+                                ShowAimLine(dist);
+                            }
+                        }
+                        break;
                     }
-                }
-                else
-                {
-                    if (dist < 9f) vel = -dir * speed;
-                    else if (dist > 11f) vel = dir * speed;
-                    if (NearWall(pos, 0.9f) && dist < 9f) vel = new Vector2(-dir.y, dir.x) * strafeDir * speed;   // cornered: slide sideways
+
+                case FoeType.Mage:
+                    // feedback #15: stays far away (9-11), charges ~0.9s with a magic circle under its feet;
+                    // only a MELEE hit interrupts the cast (see Damage)
+                    if (windingUp)
+                    {
+                        windupT -= dt;                       // stands still and flashes before firing (telegraph)
+                        flash = 0.05f;
+                        float p = 1f - Mathf.Clamp01(windupT / MageWindup);
+                        castRing.transform.localScale = Vector3.one * radius * (3.6f - 1.2f * p) * castRingK;   // the circle closes in as it charges
+                        castRing.color = new Color(0.8f, 0.45f, 1f, 0.3f + 0.4f * p);
+                        if (windupT <= 0f)
+                        {
+                            windingUp = false;
+                            castRing.enabled = false;
+                            // near-perfect accuracy: lead the target
+                            float orbSpeed = 8f;
+                            Vector2 predicted = hpos + hero.Velocity * (dist / orbSpeed);
+                            Vector2 aim = (predicted - pos).normalized;
+                            BoltProjectile.Spawn(pos + aim * (radius + 0.2f), aim, orbSpeed, 14f, null, 0.22f, false, new Color(0.8f, 0.5f, 1f), 0, 0f).SetSource(this);
+                            shootT = 2.3f;
+                        }
+                    }
+                    else
+                    {
+                        if (dist < 9f) vel = -dir * speed;
+                        else if (dist > 11f) vel = dir * speed;
+                        if (NearWall(pos, 0.9f) && dist < 9f) vel = new Vector2(-dir.y, dir.x) * strafeDir * speed;   // cornered: slide sideways
+                        shootT -= dt;
+                        if (shootT <= 0f)
+                        {
+                            windingUp = true;
+                            windupT = MageWindup;
+                            castRing.enabled = true;
+                        }
+                    }
+                    break;
+
+                case FoeType.Boss:
+                    vel = dir * (speed * (1f + 0.3f * phase));
+                    TryContact(pos, dist, 18f, 1f);
                     shootT -= dt;
                     if (shootT <= 0f)
                     {
-                        windingUp = true;
-                        windupT = MageWindup;
-                        castRing.enabled = true;
+                        Ring(8 + 2 * phase);
+                        shootT = 2.6f - 0.4f * phase;
                     }
-                }
-                break;
-
-            case FoeType.Boss:
-                vel = dir * (speed * (1f + 0.3f * phase));
-                TryContact(pos, dist, 18f, 1f);
-                shootT -= dt;
-                if (shootT <= 0f)
-                {
-                    Ring(8 + 2 * phase);
-                    shootT = 2.6f - 0.4f * phase;
-                }
-                break;
-        }
+                    break;
+            }
 
         if (knockT > 0f)
         {
@@ -329,7 +338,7 @@ public class FoeController : MonoBehaviour
         }
         else rb.linearVelocity = vel * (slowT > 0f ? 0.4f : 1f);
 
-        if (flash > 0f) bodySr.color = Color.white;
+        if (flash > 0f) bodySr.color = flashColor;
         else if (stunT > 0f) bodySr.color = frozenLook ? Color.Lerp(baseColor, new Color(0.6f, 0.9f, 1f), 0.75f)
                                                         : Color.Lerp(baseColor, new Color(0.55f, 0.55f, 0.6f), 0.6f);
         else if (fearT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(0.35f, 0.2f, 0.45f), 0.5f + 0.2f * Mathf.Sin(Time.time * 18f));
@@ -480,9 +489,10 @@ public class FoeController : MonoBehaviour
             if (d < bd) { bd = d; best = f; }
         }
         if (best == null) return;
-        FadeSprite.Spawn((p + (Vector2)best.transform.position) / 2f, new Vector2(Mathf.Max(0.3f, bd), 0.12f),
-                         new Color(CombatData.SoulColor.r, CombatData.SoulColor.g, CombatData.SoulColor.b, 0.7f), 0.3f, false,
-                         Mathf.Atan2(best.transform.position.y - p.y, best.transform.position.x - p.x) * Mathf.Rad2Deg);
+        if (!BeamFx.Flash(p, best.transform.position, CombatData.SoulColor, BeamStyle.Soul, 0.3f, 0.3f))      // the curse jumps along a ghostly tether
+            FadeSprite.Spawn((p + (Vector2)best.transform.position) / 2f, new Vector2(Mathf.Max(0.3f, bd), 0.12f),
+                             new Color(CombatData.SoulColor.r, CombatData.SoulColor.g, CombatData.SoulColor.b, 0.7f), 0.3f, false,
+                             Mathf.Atan2(best.transform.position.y - p.y, best.transform.position.x - p.x) * Mathf.Rad2Deg);
         best.Curse(curseT, curseFire, curseIce, curseDps);
     }
 
@@ -519,21 +529,24 @@ public class FoeController : MonoBehaviour
         foreach (FoeController f in others) f.Damage(hit, attrs);
         sharingDamage = false;
 
-        if (!center.dead) center.SetLink(g, center, time, dps);
-        foreach (FoeController f in others) if (!f.dead) f.SetLink(g, center, time, dps);
+        BeamStyle style = BeamFx.StyleOf(attrs, false);
+        if (!center.dead) center.SetLink(g, center, time, dps, style);
+        foreach (FoeController f in others) if (!f.dead) f.SetLink(g, center, time, dps, style);
 
         HudView.Float(c + Vector2.up * (center.radius + 0.9f), others.Count > 0 ? "LINKED x" + (Mathf.Min(others.Count, extra) + 1) : "LINKED",
                       CombatData.Arcane);
     }
 
-    void SetLink(int group, FoeController anchor, float time, float dps)
+    void SetLink(int group, FoeController anchor, float time, float dps, BeamStyle style)
     {
+        linkStyle = style;
         linkGroup = group;
         linkT = time;
         linkAnchor = anchor;
         linkDps = dps;
         linkTick = 0.5f;
-        if (linkLine == null)
+        if (linkFx == null && linkLine == null) linkFx = BeamFx.Create(transform);
+        if (linkFx == null && linkLine == null)
             linkLine = SpriteFactory.Make("LinkLine", SpriteFactory.Square, CombatData.Arcane, new Vector2(1f, 0.14f), 9, transform)
                                     .GetComponent<SpriteRenderer>();
     }
@@ -555,10 +568,16 @@ public class FoeController : MonoBehaviour
                 if (ApplyDamage(tick)) return true;      // bleeding doesn't spread to the others
             }
         }
-        if (linkLine == null) return false;
+        if (linkLine == null && linkFx == null) return false;
 
         bool show = linkT > 0f && linkAnchor != null && linkAnchor != this && !linkAnchor.dead
                     && linkAnchor.linkGroup == linkGroup && linkAnchor.linkT > 0f;
+        if (linkFx != null)
+        {
+            if (!show) { linkFx.Hide(); return false; }
+            linkFx.Show(transform.position, linkAnchor.transform.position, CombatData.Arcane, linkStyle, 0.3f, Mathf.Clamp01(linkT));
+            return false;
+        }
         linkLine.enabled = show;
         if (!show) return false;
 
@@ -606,7 +625,7 @@ public class FoeController : MonoBehaviour
         {
             float a = (off + i * 360f / n) * Mathf.Deg2Rad;
             Vector2 d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-            BoltProjectile.Spawn(pos + d * (radius + 0.2f), d, 5f, 8f, null, 0.18f, false, new Color(1f, 0.4f, 0.25f), 0, 0f).SetSource(this);
+            BoltProjectile.Create(pos + d * (radius + 0.2f), d, 5f, 8f, null, 0.18f, false, new Color(1f, 0.4f, 0.25f), 0, 0f, ShotLook.Bone).SetSource(this);
         }
     }
 
@@ -665,7 +684,8 @@ public class FoeController : MonoBehaviour
             dead = true;
             if (hero != null) hero.OnFoeKilled(this);       // Soul Banner: souls + ice thralls
             PassCurse();
-            FadeSprite.Spawn(transform.position, Vector2.one * radius * 2.4f, new Color(baseColor.r, baseColor.g, baseColor.b, 0.7f), 0.35f, true);
+            if (PixelFx.Available) PixelFx.DustPuff(transform.position, radius * 2.8f);
+            else FadeSprite.Spawn(transform.position, Vector2.one * radius * 2.4f, new Color(baseColor.r, baseColor.g, baseColor.b, 0.7f), 0.35f, true);
             RoomDirector.Instance.FoeDied(this);
             Destroy(gameObject);
             return true;

@@ -11,13 +11,13 @@ public class RoomDirector : MonoBehaviour
 {
     // ---------------------------------------------------------------- key states (one per screen)
     // Declared ABOVE the keys, so they exist when the keys are put .In() them.
-    public static readonly KeyBinds.KeyState StartKeys      = KeyBinds.CreateState("Start");
+    public static readonly KeyBinds.KeyState StartKeys = KeyBinds.CreateState("Start");
     public static readonly KeyBinds.KeyState WeaponPickKeys = KeyBinds.CreateState("WeaponPick");
-    public static readonly KeyBinds.KeyState GameplayKeys   = KeyBinds.CreateState("Gameplay");
-    public static readonly KeyBinds.KeyState PauseKeys      = KeyBinds.CreateState("Pause");
-    public static readonly KeyBinds.KeyState RewardKeys     = KeyBinds.CreateState("Rewards");
-    public static readonly KeyBinds.KeyState EndKeys        = KeyBinds.CreateState("WinLose");
-    public static readonly KeyBinds.KeyState KeybindKeys    = KeyBinds.CreateState("Keybinds");   // no leased keys: the menu reads its own
+    public static readonly KeyBinds.KeyState GameplayKeys = KeyBinds.CreateState("Gameplay");
+    public static readonly KeyBinds.KeyState PauseKeys = KeyBinds.CreateState("Pause");
+    public static readonly KeyBinds.KeyState RewardKeys = KeyBinds.CreateState("Rewards");
+    public static readonly KeyBinds.KeyState EndKeys = KeyBinds.CreateState("WinLose");
+    public static readonly KeyBinds.KeyState KeybindKeys = KeyBinds.CreateState("Keybinds");   // no leased keys: the menu reads its own
 
     // ---------------------------------------------------------------- keys (leased from KeyBinds, rebindable)
     public static readonly InputAction Choice1 = KeyBinds.Lease("Choice1", "<Keyboard>/1").In(StartKeys, WeaponPickKeys, RewardKeys);      // hero / weapon / reward 1
@@ -40,6 +40,9 @@ public class RoomDirector : MonoBehaviour
         public string name;
         public string tip;
         public FoeType[] foes;
+        public int gx, gy;        // cell on the dungeon map (x = right, y = up)
+        public int[] links;       // rooms this one has a door to (list each pair once, either side)
+        public bool side;         // optional room: a CHEST appears when it is cleared (instead of the normal room reward)
     }
 
     // one choice on the reward screen
@@ -53,9 +56,14 @@ public class RoomDirector : MonoBehaviour
     public static RoomDirector Instance { get; private set; }
     public static GState State { get; private set; }
 
-    public const float RoomW = 16f;
-    public const float RoomH = 8f;
-    public static readonly Vector2 Center = new Vector2(0f, -0.4f);
+    // every room is the same size; rooms sit on a grid and are joined by short corridors (the map is all built at once)
+    public const float RoomW = 22f;
+    public const float RoomH = 12f;
+    public const float Corridor = 6f;       // gap between two neighbouring rooms
+    const int ChestTile = 301;              // Kenney chest (side-room reward)
+
+    // the room the hero is in right now (other scripts use it as "the room bounds")
+    public static Vector2 Center { get; private set; } = new Vector2(0f, -0.4f);
 
     // ---- The mock has 4 rooms. The full game (per the proposal) would be 3 stages x 3 rooms + boss. ----
     public readonly RoomDef[] Rooms =
@@ -64,25 +72,45 @@ public class RoomDirector : MonoBehaviour
         {
             name = "1-1  Training Hall",
             tip = "Your attacks fire AUTOMATICALLY at the nearest enemy - just move! BRUTES resist SLASH but are weak to PUNCTURE. Clear the room to learn a new ACTION.",
-            foes = new[] { FoeType.Brute, FoeType.Brute }
+            foes = new[] { FoeType.Brute, FoeType.Brute },
+            gx = 0, gy = 0, links = new[] { 1 }
         },
         new RoomDef
         {
             name = "1-2  Archery Gallery",
             tip = "ARCHERS shrug off PUNCTURE but burn easily. A yellow line shows where the next arrow flies - step out of it! Clear the room to earn your first ELEMENT.",
-            foes = new[] { FoeType.Archer, FoeType.Archer, FoeType.Brute }
+            foes = new[] { FoeType.Archer, FoeType.Archer, FoeType.Brute },
+            gx = 1, gy = 0, links = new[] { 2, 3 }
         },
         new RoomDef
         {
             name = "1-3  Mage Sanctum",
             tip = "MAGES resist FIRE but crumple to SLASH. A glowing circle = a big orb is coming: hit them UP CLOSE to interrupt it! Press {elementKeys} to switch element.",
-            foes = new[] { FoeType.Mage, FoeType.Mage, FoeType.Archer }
+            foes = new[] { FoeType.Mage, FoeType.Mage, FoeType.Archer },
+            gx = 2, gy = 0, links = new[] { 4, 5 }
         },
+        // ---- optional side rooms: clear them to open a CHEST ----
+        new RoomDef
+        {
+            name = "Side  Armory Vault",
+            tip = "OPTIONAL ROOM: clear it and a CHEST appears in the middle. You can come back to any cleared room.",
+            foes = new[] { FoeType.Brute, FoeType.Brute, FoeType.Archer },
+            gx = 1, gy = 1, side = true
+        },
+        new RoomDef
+        {
+            name = "Side  Apothecary",
+            tip = "OPTIONAL ROOM: clear it and a CHEST appears in the middle. Mages hit hard - rush them with SLASH!",
+            foes = new[] { FoeType.Archer, FoeType.Archer, FoeType.Mage },
+            gx = 2, gy = -1, side = true
+        },
+        // the boss must stay LAST in this list
         new RoomDef
         {
             name = "BOSS  The Warden",
             tip = "The Warden's weakness CHANGES each phase. Watch his glowing aura and the WEAK label, then switch element with {elementKeys}!",
-            foes = new[] { FoeType.Boss }
+            foes = new[] { FoeType.Boss },
+            gx = 3, gy = 0
         }
     };
 
@@ -111,14 +139,56 @@ public class RoomDirector : MonoBehaviour
     public int KeybindSel { get; private set; }      // highlighted row
     bool enterArmed;                                 // Enter was pressed in the menu (not while rebinding)
 
-    GameObject doorObj;
-    BoxCollider2D doorCol;
-    SpriteRenderer doorSr;
+    // ================================================================ DUNGEON MAP
+    // How the map works (read this first):
+    //  * Rooms[] says WHAT each room is and WHERE it sits on a grid (gx, gy) and who it connects to (links).
+    //  * BuildRoom() builds every room + corridor + door once, at startup. Nothing is loaded or unloaded later.
+    //  * The hero walks between rooms. Stepping inside a room that has enemies spawns them and locks its doors.
+    //  * Clearing the room unlocks the doors for good, so you can walk back through it any time.
+    //  * Side rooms (RoomDef.side) drop a chest when cleared instead of the normal room reward.
+
+    public enum MapMarker { Hidden, Known, Fighting, Cleared }     // what the HUD mini-map shows for a room
+    enum RoomState { Unvisited, Fighting, Cleared }
+    enum Side { East, West, North, South }
+
+    const float DoorGap = 2.6f;             // width of a doorway
+    const float EntryInset = 1.2f;          // how far past the doorway you must step before the room counts as entered
+    const float ChestTouchRange = 1.1f;     // how close the hero must get to open the chest
+    const float CameraSmoothing = 9f;       // bigger = the camera catches up faster
+    const float CameraBelowCenter = 2.04f;  // the HUD covers the bottom of the screen, so the camera sits this far below the hero
+    static readonly Color DoorOpenColor = new Color(0.25f, 0.8f, 0.35f, 0.25f);
+    static readonly Color DoorLockedColor = new Color(0.8f, 0.2f, 0.2f);
+
+    // one doorway in a room's wall
+    class DoorRuntime
+    {
+        public int leadsTo;               // index of the room on the other side
+        public Vector2 position;          // centre of the doorway
+        public Vector2 outward;           // direction pointing out of the room
+        public BoxCollider2D blocker;     // solid while the door is locked
+        public SpriteRenderer look;       // red when locked, green when open
+    }
+
+    // everything the game remembers about one room while you play
+    class RoomRuntime
+    {
+        public Vector2 center;
+        public RoomState status = RoomState.Unvisited;
+        public bool seen;                 // the hero has been inside (the mini-map reveals it and its neighbours)
+        public readonly List<DoorRuntime> doors = new List<DoorRuntime>();
+    }
+
+    RoomRuntime[] runtime;                // same order as Rooms[]
+    Camera cam;
+    bool camSnap;                         // jump the camera to the hero on the next frame (new run)
+    GameObject chestObj;
+    Vector2 chestPos;
     readonly List<SpriteRenderer> nextArrows = new List<SpriteRenderer>();   // feedback #11: flashing arrows to the open door
 
     void Awake()
     {
         Instance = this;
+        cam = Camera.main;
         // lease the hero's keys now (its static fields), so they're in the keybinds menu before the first run
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(HeroController).TypeHandle);
         SetState(GState.Title);
@@ -138,32 +208,67 @@ public class RoomDirector : MonoBehaviour
         switch (s)
         {
             case GState.WeaponPick: return WeaponPickKeys;
-            case GState.Playing:    return GameplayKeys;
-            case GState.Paused:     return PauseKeys;
-            case GState.Reward:     return RewardKeys;
+            case GState.Playing: return GameplayKeys;
+            case GState.Paused: return PauseKeys;
+            case GState.Reward: return RewardKeys;
             case GState.Win:
-            case GState.Lose:       return EndKeys;
-            case GState.Keybinds:   return KeybindKeys;
-            default:                return StartKeys;     // Title
+            case GState.Lose: return EndKeys;
+            case GState.Keybinds: return KeybindKeys;
+            default: return StartKeys;     // Title
         }
     }
 
     // ---------------------------------------------------------------- room geometry
+    // Builds the whole dungeon once: every room, the corridors between them, and a door blocker in each doorway.
     void BuildRoom()
     {
         Transform root = new GameObject("RoomGeometry").transform;
+        int count = Rooms.Length;
 
-        // checkered floor
-        for (int x = 0; x < 8; x++)
+        // 1. where each room sits in the world
+        runtime = new RoomRuntime[count];
+        for (int i = 0; i < count; i++)
         {
-            for (int y = 0; y < 4; y++)
+            Vector2 at = new Vector2(Rooms[i].gx * (RoomW + Corridor), Rooms[i].gy * (RoomH + Corridor) - 0.4f);
+            runtime[i] = new RoomRuntime { center = at };
+        }
+
+        // 2. rooms (floor, walls, doorways) and the corridors that join them
+        Color wall = new Color(0.32f, 0.34f, 0.44f);
+        for (int i = 0; i < count; i++) BuildFloor(root, runtime[i].center);
+        for (int i = 0; i < count; i++) BuildWalls(root, i, wall);
+        for (int i = 0; i < count; i++)
+            if (Rooms[i].links != null)
+                foreach (int j in Rooms[i].links) BuildCorridor(root, i, j, wall);
+
+        // 3. three chevrons that point at the next door while the doors are open
+        nextArrows.Clear();
+        for (int i = 0; i < 3; i++)
+        {
+            GameObject a = SpriteFactory.Make("NextArrow", SpriteFactory.Spike, new Color(0.5f, 1f, 0.6f, 0f), new Vector2(0.7f, 0.9f), 6, root);
+            SpriteRenderer sr = a.GetComponent<SpriteRenderer>();
+            sr.enabled = false;
+            nextArrows.Add(sr);
+        }
+
+        Center = runtime[0].center;
+    }
+
+    // checkered floor with small dirt tiles on top (the dirt is skipped if the sprite sheet isn't found)
+    void BuildFloor(Transform root, Vector2 c)
+    {
+        if (PixelArt.FloorTile(0) != null) { FillFloor(root, c, Mathf.RoundToInt(RoomW), Mathf.RoundToInt(RoomH)); return; }
+
+        int cols = Mathf.RoundToInt(RoomW / 2f), rows = Mathf.RoundToInt(RoomH / 2f);
+        for (int x = 0; x < cols; x++)
+        {
+            for (int y = 0; y < rows; y++)
             {
                 bool alt = (x + y) % 2 == 0;
-                Color c = alt ? new Color(0.14f, 0.15f, 0.20f) : new Color(0.17f, 0.18f, 0.24f);
-                GameObject tile = SpriteFactory.Make("Tile", SpriteFactory.Square, c, new Vector2(2f, 2f), -10, root);
-                tile.transform.position = new Vector3(Center.x - RoomW / 2f + 1f + x * 2f, Center.y - RoomH / 2f + 1f + y * 2f, 0f);
+                Color shade = alt ? new Color(0.14f, 0.15f, 0.20f) : new Color(0.17f, 0.18f, 0.24f);
+                GameObject tile = SpriteFactory.Make("Tile", SpriteFactory.Square, shade, new Vector2(2f, 2f), -10, root);
+                tile.transform.position = new Vector3(c.x - RoomW / 2f + 1f + x * 2f, c.y - RoomH / 2f + 1f + y * 2f, 0f);
 
-                // 4 small dirt tiles on top of each checker square (skipped if the sprite sheet isn't found)
                 for (int fx = 0; fx < 2; fx++)
                 {
                     for (int fy = 0; fy < 2; fy++)
@@ -176,48 +281,127 @@ public class RoomDirector : MonoBehaviour
                 }
             }
         }
+    }
 
-        Color wall = new Color(0.32f, 0.34f, 0.44f);
-        float hx = RoomW / 2f;
-        float hy = RoomH / 2f;
-        float gap = 2.2f;
-
-        Wall(root, Center.x, Center.y + hy + 0.5f, RoomW + 2f, 1f, wall);                 // top
-        Wall(root, Center.x, Center.y - hy - 0.5f, RoomW + 2f, 1f, wall);                 // bottom
-        Wall(root, Center.x - hx - 0.5f, Center.y, 1f, RoomH, wall);                      // left
-
-        float segH = hy - gap / 2f;                                                       // right wall, with a doorway
-        Wall(root, Center.x + hx + 0.5f, Center.y + gap / 2f + segH / 2f, 1f, segH, wall);
-        Wall(root, Center.x + hx + 0.5f, Center.y - gap / 2f - segH / 2f, 1f, segH, wall);
-
-        // door blocker: red + solid while locked, green + passable when open
-        doorObj = Wall(root, Center.x + hx + 0.5f, Center.y, 1f, gap, new Color(0.8f, 0.2f, 0.2f), false);
-        doorCol = doorObj.GetComponent<BoxCollider2D>();
-        doorSr = doorObj.GetComponent<SpriteRenderer>();
-
-        // three chevrons in front of the door, shown (and pulsing) only while the door is open
-        nextArrows.Clear();
-        for (int i = 0; i < 3; i++)
+    // pixel-art floor: one 1x1 stone tile per cell, centred on c (cols x rows cells)
+    void FillFloor(Transform root, Vector2 c, int cols, int rows)
+    {
+        for (int x = 0; x < cols; x++)
         {
-            GameObject a = SpriteFactory.Make("NextArrow", SpriteFactory.Spike, new Color(0.5f, 1f, 0.6f, 0f), new Vector2(0.7f, 0.9f), 6, root);
-            a.transform.position = new Vector3(Center.x + hx - 2.9f + i * 0.8f, Center.y, 0f);
-            SpriteRenderer sr = a.GetComponent<SpriteRenderer>();
-            sr.enabled = false;
-            nextArrows.Add(sr);
+            for (int y = 0; y < rows; y++)
+            {
+                GameObject t = SpriteFactory.Make("Floor", PixelArt.FloorTile(x * 7 + y * 13), Color.white, Vector2.one, -10, root);
+                t.transform.position = new Vector3(c.x - cols / 2f + 0.5f + x, c.y - rows / 2f + 0.5f + y, 0f);
+            }
         }
     }
 
-    // pulses the arrows one after another, pointing at the door (feedback #11)
-    void UpdateNextArrows()
+    // the four walls of room i. A side that has a neighbour gets a doorway (and a door blocker) in its middle.
+    void BuildWalls(Transform root, int i, Color wall)
     {
-        bool show = DoorOpen && !rewardPending && State == GState.Playing;
-        for (int i = 0; i < nextArrows.Count; i++)
+        Vector2 c = runtime[i].center;
+        float hx = RoomW / 2f, hy = RoomH / 2f;
+
+        // top and bottom walls run the full width (+2 so they cover the corners)
+        foreach (Side side in new[] { Side.North, Side.South })
         {
-            SpriteRenderer sr = nextArrows[i];
-            sr.enabled = show;
-            if (!show) continue;
-            float wave = Mathf.Repeat(Time.time * 1.6f - i * 0.25f, 1f);   // runs left -> right
-            sr.color = new Color(0.5f, 1f, 0.6f, 0.25f + 0.65f * (1f - wave));
+            float sign = side == Side.North ? 1f : -1f;
+            float y = c.y + sign * (hy + 0.5f);
+            int neighbour = NeighbourOn(i, side);
+            if (neighbour < 0) { Wall(root, c.x, y, RoomW + 2f, 1f, wall); continue; }
+
+            float piece = (RoomW + 2f) / 2f - DoorGap / 2f;           // the two wall pieces either side of the doorway
+            float offset = DoorGap / 2f + piece / 2f;
+            Wall(root, c.x - offset, y, piece, 1f, wall);
+            Wall(root, c.x + offset, y, piece, 1f, wall);
+            AddDoor(root, i, neighbour, new Vector2(c.x, y), new Vector2(0f, sign), DoorGap, 1f);
+        }
+
+        // right and left walls
+        foreach (Side side in new[] { Side.East, Side.West })
+        {
+            float sign = side == Side.East ? 1f : -1f;
+            float x = c.x + sign * (hx + 0.5f);
+            int neighbour = NeighbourOn(i, side);
+            if (neighbour < 0) { Wall(root, x, c.y, 1f, RoomH, wall); continue; }
+
+            float piece = hy - DoorGap / 2f;
+            Wall(root, x, c.y + DoorGap / 2f + piece / 2f, 1f, piece, wall);
+            Wall(root, x, c.y - DoorGap / 2f - piece / 2f, 1f, piece, wall);
+            AddDoor(root, i, neighbour, new Vector2(x, c.y), new Vector2(sign, 0f), 1f, DoorGap);
+        }
+    }
+
+    // the room next to room i on the given side (decided by the grid positions), or -1 if there is no door that way
+    int NeighbourOn(int i, Side side)
+    {
+        for (int j = 0; j < Rooms.Length; j++)
+        {
+            if (!AreLinked(i, j)) continue;
+            int dx = Rooms[j].gx - Rooms[i].gx, dy = Rooms[j].gy - Rooms[i].gy;
+            if (side == Side.East && dx == 1) return j;
+            if (side == Side.West && dx == -1) return j;
+            if (side == Side.North && dy == 1) return j;
+            if (side == Side.South && dy == -1) return j;
+        }
+        return -1;
+    }
+
+    // true if a door joins rooms a and b (RoomDef.links only has to list each pair once)
+    public bool AreLinked(int a, int b)
+    {
+        return (Rooms[a].links != null && System.Array.IndexOf(Rooms[a].links, b) >= 0)
+            || (Rooms[b].links != null && System.Array.IndexOf(Rooms[b].links, a) >= 0);
+    }
+
+    // door blocker: red + solid while locked, green + passable when open. Rooms start unlocked.
+    void AddDoor(Transform root, int room, int leadsTo, Vector2 pos, Vector2 outward, float w, float h)
+    {
+        GameObject go = Wall(root, pos.x, pos.y, w, h, DoorLockedColor, false);
+        DoorRuntime door = new DoorRuntime
+        {
+            leadsTo = leadsTo,
+            position = pos,
+            outward = outward,
+            blocker = go.GetComponent<BoxCollider2D>(),
+            look = go.GetComponent<SpriteRenderer>()
+        };
+        UnlockDoor(door);
+        runtime[room].doors.Add(door);
+    }
+
+    static void LockDoor(DoorRuntime d) { d.blocker.enabled = true; d.look.color = DoorLockedColor; }
+    static void UnlockDoor(DoorRuntime d) { d.blocker.enabled = false; d.look.color = DoorOpenColor; }
+
+    // a short walkable hall between two neighbouring rooms
+    void BuildCorridor(Transform root, int a, int b, Color wall)
+    {
+        Vector2 mid = (runtime[a].center + runtime[b].center) / 2f;
+        bool horizontal = Rooms[a].gx != Rooms[b].gx;
+
+        if (PixelArt.FloorTile(0) != null)
+        {
+            // 3 tiles wide (a little wider than the doorway; the corridor walls cover the extra)
+            FillFloor(root, mid, horizontal ? Mathf.RoundToInt(Corridor) : 3, horizontal ? 3 : Mathf.RoundToInt(Corridor));
+        }
+        else
+        {
+            Vector2 floorSize = horizontal ? new Vector2(Corridor + 0.2f, DoorGap) : new Vector2(DoorGap, Corridor + 0.2f);
+            GameObject floor = SpriteFactory.Make("CorridorFloor", SpriteFactory.Square, new Color(0.12f, 0.13f, 0.17f), floorSize, -10, root);
+            floor.transform.position = new Vector3(mid.x, mid.y, 0f);
+        }
+
+        float length = Corridor - 2f + 0.04f;               // the stretch between the two room walls
+        float offset = DoorGap / 2f + 0.5f;
+        if (horizontal)
+        {
+            Wall(root, mid.x, mid.y + offset, length, 1f, wall);
+            Wall(root, mid.x, mid.y - offset, length, 1f, wall);
+        }
+        else
+        {
+            Wall(root, mid.x + offset, mid.y, 1f, length, wall);
+            Wall(root, mid.x - offset, mid.y, 1f, length, wall);
         }
     }
 
@@ -229,7 +413,9 @@ public class RoomDirector : MonoBehaviour
         col.size = Vector2.one;        // scaled by the transform
 
         // brick tiles along the wall (the collider/square stays as the invisible hitbox)
-        Sprite brickSp = brick ? SpriteFactory.Tile(SpriteFactory.TileWall) : null;
+        Sprite pixelBrick = brick ? PixelArt.WallTile(0) : null;                      // Pixel Crawler brick, else the old Kenney one
+        Sprite brickSp = pixelBrick != null ? pixelBrick : (brick ? SpriteFactory.Tile(SpriteFactory.TileWall) : null);
+        Color brickTint = pixelBrick != null ? Color.white : new Color(0.62f, 0.66f, 0.86f);
         if (brickSp != null)
         {
             go.GetComponent<SpriteRenderer>().enabled = false;
@@ -239,7 +425,7 @@ public class RoomDirector : MonoBehaviour
             float stepH = horiz ? h : h / n;
             for (int i = 0; i < n; i++)
             {
-                GameObject b = SpriteFactory.Make("Brick", brickSp, new Color(0.62f, 0.66f, 0.86f), new Vector2(stepW, stepH), 5, parent);
+                GameObject b = SpriteFactory.Make("Brick", pixelBrick != null ? PixelArt.WallTile(i) : brickSp, brickTint, new Vector2(stepW, stepH), 5, parent);
                 float ox = horiz ? -w / 2f + stepW * (i + 0.5f) : 0f;
                 float oy = horiz ? 0f : -h / 2f + stepH * (i + 0.5f);
                 b.transform.position = new Vector3(x + ox, y + oy, 0f);
@@ -248,11 +434,55 @@ public class RoomDirector : MonoBehaviour
         return go;
     }
 
+    // ---------------------------------------------------------------- doors of the current room
+    // open = true: the room is cleared (doors unlock for good). open = false: a fight starts (doors lock).
     void SetDoor(bool open)
     {
         DoorOpen = open;
-        doorCol.enabled = !open;
-        doorSr.color = open ? new Color(0.25f, 0.8f, 0.35f, 0.5f) : new Color(0.8f, 0.2f, 0.2f);
+        runtime[RoomIndex].status = open ? RoomState.Cleared : RoomState.Fighting;
+        foreach (DoorRuntime d in runtime[RoomIndex].doors)
+        {
+            if (open) UnlockDoor(d); else LockDoor(d);
+        }
+    }
+
+    // the door of this room that leads to the lowest-numbered room you haven't been in yet (the main path comes first)
+    DoorRuntime NextDoor()
+    {
+        if (runtime == null || Hero == null) return null;
+        DoorRuntime best = null;
+        foreach (DoorRuntime d in runtime[RoomIndex].doors)
+            if (runtime[d.leadsTo].status == RoomState.Unvisited && (best == null || d.leadsTo < best.leadsTo)) best = d;
+        return best;
+    }
+
+    // pulses the arrows one after another toward the next unexplored door (feedback #11)
+    void UpdateNextArrows()
+    {
+        DoorRuntime target = NextDoor();
+        bool show = target != null && DoorOpen && !rewardPending && State == GState.Playing;
+        for (int i = 0; i < nextArrows.Count; i++)
+        {
+            SpriteRenderer sr = nextArrows[i];
+            sr.enabled = show;
+            if (!show) continue;
+            float wave = Mathf.Repeat(Time.time * 1.6f - i * 0.25f, 1f);   // runs toward the door
+            sr.color = new Color(0.5f, 1f, 0.6f, 0.25f + 0.65f * (1f - wave));
+            sr.transform.position = (Vector3)(target.position - target.outward * (2.9f - i * 0.8f));
+            sr.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(target.outward.y, target.outward.x) * Mathf.Rad2Deg);
+        }
+    }
+
+    // ---------------------------------------------------------------- mini-map (read by HudView)
+    public MapMarker MarkerFor(int i)
+    {
+        if (runtime == null) return MapMarker.Hidden;
+        if (runtime[i].status == RoomState.Cleared) return MapMarker.Cleared;
+        if (runtime[i].status == RoomState.Fighting) return MapMarker.Fighting;
+        if (runtime[i].seen) return MapMarker.Known;
+        for (int j = 0; j < Rooms.Length; j++)                 // next to a room the hero has been in
+            if (runtime[j].seen && AreLinked(i, j)) return MapMarker.Known;
+        return MapMarker.Hidden;
     }
 
     // ---------------------------------------------------------------- game flow
@@ -278,42 +508,42 @@ public class RoomDirector : MonoBehaviour
                 break;
 
             case GState.WeaponPick:
-            {
-                int n = CombatData.Roster[SelectedChar].weapons.Length;
-                if (Choice1.WasPressedThisFrame()) SelectedWeapon = 0;
-                if (Choice2.WasPressedThisFrame() && n > 1) SelectedWeapon = 1;
-                if (Choice3.WasPressedThisFrame() && n > 2) SelectedWeapon = 2;
-                if (MenuNext.WasPressedThisFrame()) SelectedWeapon = (SelectedWeapon + 1) % n;
-                if (MenuPrev.WasPressedThisFrame()) SelectedWeapon = (SelectedWeapon + n - 1) % n;
-                if (Back.WasPressedThisFrame()) SetState(GState.Title);
-                else if (Confirm.WasPressedThisFrame()) StartGame();
-                break;
-            }
+                {
+                    int n = CombatData.Roster[SelectedChar].weapons.Length;
+                    if (Choice1.WasPressedThisFrame()) SelectedWeapon = 0;
+                    if (Choice2.WasPressedThisFrame() && n > 1) SelectedWeapon = 1;
+                    if (Choice3.WasPressedThisFrame() && n > 2) SelectedWeapon = 2;
+                    if (MenuNext.WasPressedThisFrame()) SelectedWeapon = (SelectedWeapon + 1) % n;
+                    if (MenuPrev.WasPressedThisFrame()) SelectedWeapon = (SelectedWeapon + n - 1) % n;
+                    if (Back.WasPressedThisFrame()) SetState(GState.Title);
+                    else if (Confirm.WasPressedThisFrame()) StartGame();
+                    break;
+                }
 
             case GState.Reward:
-            {
-                int n = RewardOptions.Count;
-                if (n == 0) { SetState(afterReward); break; }
-                if (Choice1.WasPressedThisFrame()) RewardSel = 0;
-                if (Choice2.WasPressedThisFrame() && n > 1) RewardSel = 1;
-                if (Choice3.WasPressedThisFrame() && n > 2) RewardSel = 2;
-                if (MenuNext.WasPressedThisFrame()) RewardSel = (RewardSel + 1) % n;
-                if (MenuPrev.WasPressedThisFrame()) RewardSel = (RewardSel + n - 1) % n;
-                if (ConfirmReward.WasPressedThisFrame() && Time.unscaledTime - rewardOpenedAt >= RewardConfirmDelay)
                 {
-                    RewardOption o = RewardOptions[RewardSel];
-                    if (o.apply != null) o.apply();
-                    ResumeFrame = Time.frameCount;          // this Space press must not also fire the ability
-                    SetState(afterReward);
+                    int n = RewardOptions.Count;
+                    if (n == 0) { SetState(afterReward); break; }
+                    if (Choice1.WasPressedThisFrame()) RewardSel = 0;
+                    if (Choice2.WasPressedThisFrame() && n > 1) RewardSel = 1;
+                    if (Choice3.WasPressedThisFrame() && n > 2) RewardSel = 2;
+                    if (MenuNext.WasPressedThisFrame()) RewardSel = (RewardSel + 1) % n;
+                    if (MenuPrev.WasPressedThisFrame()) RewardSel = (RewardSel + n - 1) % n;
+                    if (ConfirmReward.WasPressedThisFrame() && Time.unscaledTime - rewardOpenedAt >= RewardConfirmDelay)
+                    {
+                        RewardOption o = RewardOptions[RewardSel];
+                        if (o.apply != null) o.apply();
+                        ResumeFrame = Time.frameCount;          // this Space press must not also fire the ability
+                        SetState(afterReward);
+                    }
+                    break;
                 }
-                break;
-            }
 
             case GState.Playing:
                 if (Pause.WasPressedThisFrame()) SetState(GState.Paused);
                 UpdateNextArrows();
                 RoomTime += Time.deltaTime;
-                if (DoorOpen && !rewardPending && Hero != null && Hero.transform.position.x > Center.x + RoomW / 2f + 0.3f) NextRoom();
+                if (Hero != null && !rewardPending) { WatchHero(); WatchChest(); }
                 break;
 
             case GState.Paused:
@@ -386,6 +616,8 @@ public class RoomDirector : MonoBehaviour
         foreach (BombThrow x in FindObjectsByType<BombThrow>()) Destroy(x.gameObject);
         if (Hero != null) Destroy(Hero.gameObject);
         Hero = null;
+        if (chestObj != null) Destroy(chestObj);
+        chestObj = null;
         foreach (SpriteRenderer sr in nextArrows) sr.enabled = false;
         HudView.ClearFloats();
     }
@@ -400,41 +632,49 @@ public class RoomDirector : MonoBehaviour
         Hero.Setup(c, c.weapons[SelectedWeapon]);
         EarnedWeapon = null;
 
-        LoadRoom(0);
+        // fresh map: every room unexplored, doors open, hero in the first room
+        foreach (RoomRuntime r in runtime)
+        {
+            r.status = RoomState.Unvisited;
+            r.seen = false;
+            foreach (DoorRuntime d in r.doors) UnlockDoor(d);
+        }
+        Hero.transform.position = new Vector3(runtime[0].center.x - RoomW / 2f + 2f, runtime[0].center.y, 0f);
+        camSnap = true;
+        EnterRoom(0);
         SetState(GState.Playing);
     }
 
-    void LoadRoom(int index)
+    // ---------------------------------------------------------------- moving between rooms
+    // The hero stepped into a room (past its doorway): make it "the current room".
+    // A room you haven't cleared spawns its enemies and locks its doors; a cleared one just stays open.
+    void EnterRoom(int index)
     {
         RoomIndex = index;
         RoomTime = 0f;
+        Center = runtime[index].center;
+        runtime[index].seen = true;
 
-        foreach (FoeController f in FindObjectsByType<FoeController>()) Destroy(f.gameObject);
-        foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
-        foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
-        foreach (Blast bl in FindObjectsByType<Blast>()) Destroy(bl.gameObject);
-        foreach (ShockRing x in FindObjectsByType<ShockRing>()) Destroy(x.gameObject);
-        foreach (RockPillar x in FindObjectsByType<RockPillar>()) Destroy(x.gameObject);
-        foreach (BomberShadow x in FindObjectsByType<BomberShadow>()) Destroy(x.gameObject);
-        foreach (SpiritGhost x in FindObjectsByType<SpiritGhost>()) Destroy(x.gameObject);
-        foreach (HomerunBall x in FindObjectsByType<HomerunBall>()) Destroy(x.gameObject);
-        foreach (Fissure x in FindObjectsByType<Fissure>()) Destroy(x.gameObject);
-        foreach (BombThrow x in FindObjectsByType<BombThrow>()) Destroy(x.gameObject);
+        if (runtime[index].status == RoomState.Cleared) { DoorOpen = true; Remaining = 0; return; }
 
-        Hero.transform.position = new Vector3(Center.x - RoomW / 2f + 1.5f, Center.y, 0f);
-        SetDoor(false);
+        SpawnFoes(Rooms[index]);
+        Remaining = Rooms[index].foes.Length;
+        SetDoor(false);                                  // fight on: lock every door of this room
+    }
 
-        RoomDef def = Rooms[index];
+    // enemies appear anywhere in the room, at least 7 units from the hero (the boss always starts right of centre)
+    void SpawnFoes(RoomDef def)
+    {
         foreach (FoeType t in def.foes)
         {
             Vector2 p;
             int tries = 0;
             do
             {
-                p = new Vector2(Random.Range(Center.x + 1f, Center.x + RoomW / 2f - 1.5f),
-                                Random.Range(Center.y - RoomH / 2f + 1.2f, Center.y + RoomH / 2f - 1.2f));
+                p = new Vector2(Random.Range(Center.x - RoomW / 2f + 2f, Center.x + RoomW / 2f - 2f),
+                                Random.Range(Center.y - RoomH / 2f + 1.5f, Center.y + RoomH / 2f - 1.5f));
                 tries++;
-            } while (Vector2.Distance(p, Hero.transform.position) < 5f && tries < 30);
+            } while (Vector2.Distance(p, Hero.transform.position) < 7f && tries < 40);
 
             if (t == FoeType.Boss) p = new Vector2(Center.x + 4f, Center.y);
 
@@ -442,12 +682,104 @@ public class RoomDirector : MonoBehaviour
             go.transform.position = p;
             go.AddComponent<FoeController>().Setup(t, Hero);
         }
-        Remaining = def.foes.Length;
     }
 
-    void NextRoom()
+    // which room is the hero standing inside (a little past the doorway)? -1 = in a corridor
+    int RoomUnderHero()
     {
-        if (RoomIndex + 1 < Rooms.Length) LoadRoom(RoomIndex + 1);
+        Vector3 hp = Hero.transform.position;
+        for (int i = 0; i < runtime.Length; i++)
+        {
+            Vector2 c = runtime[i].center;
+            if (Mathf.Abs(hp.x - c.x) < RoomW / 2f - EntryInset && Mathf.Abs(hp.y - c.y) < RoomH / 2f - EntryInset) return i;
+        }
+        return -1;
+    }
+
+    // called every frame while playing: enter a new room as soon as the hero walks into it
+    void WatchHero()
+    {
+        if (runtime[RoomIndex].status == RoomState.Fighting) return;      // can't leave a room mid-fight
+        int at = RoomUnderHero();
+        if (at >= 0 && at != RoomIndex) EnterRoom(at);
+    }
+
+    // ---------------------------------------------------------------- side-room chest
+    // Clearing an optional room drops a chest in the middle of it. Touch it to pick a bonus.
+    // (Devaun: swap the options in OpenChest for the real chest rewards.)
+    void SpawnChest()
+    {
+        chestPos = Center;
+        Sprite tile = SpriteFactory.Tile(ChestTile);
+        chestObj = SpriteFactory.Make("Chest", tile != null ? tile : SpriteFactory.Square, tile != null ? Color.white : new Color(0.9f, 0.7f, 0.2f),
+                                      Vector2.one * 1.6f, 8, null);
+        chestObj.transform.position = chestPos;
+        HudView.Float(chestPos + Vector2.up * 1.6f, "CHEST!", new Color(1f, 0.85f, 0.3f));
+    }
+
+    void WatchChest()
+    {
+        if (chestObj != null && Vector2.Distance(Hero.transform.position, chestPos) < ChestTouchRange) OpenChest();
+    }
+
+    void OpenChest()
+    {
+        FadeSprite.Spawn(chestPos, Vector2.one * 2.2f, new Color(1f, 0.85f, 0.3f, 0.7f), 0.4f, true);
+        Destroy(chestObj);
+        chestObj = null;
+
+        List<RewardOption> opts = new List<RewardOption>();
+        opts.Add(new RewardOption
+        {
+            title = "Healing Potion",
+            desc = "Restores 50 health right now.",
+            apply = () => Hero.Heal(50f)
+        });
+        opts.Add(new RewardOption
+        {
+            title = "Vitality Charm",
+            desc = "+20 max health for the rest of the run, and heals 20.",
+            apply = () => { Hero.maxHp += 20f; Hero.Heal(20f); }
+        });
+        OfferReward("CHEST OPENED  -  CHOOSE YOUR REWARD", "A bonus for clearing the optional room.", opts, GState.Playing);
+    }
+
+    // ---------------------------------------------------------------- camera
+    // Follows the hero and stops at the edge of the dungeon so you never see empty space.
+    void LateUpdate()
+    {
+        if (cam == null) cam = Camera.main;
+        if (cam == null || Hero == null || runtime == null) return;
+
+        // the area of the screen above the HUD, in world units
+        float halfHeight = cam.orthographicSize - CameraBelowCenter;
+        float halfWidth = cam.orthographicSize * cam.aspect;
+
+        // the outer edge of the whole dungeon
+        float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
+        foreach (RoomRuntime r in runtime)
+        {
+            minX = Mathf.Min(minX, r.center.x - RoomW / 2f - 1f);
+            maxX = Mathf.Max(maxX, r.center.x + RoomW / 2f + 1f);
+            minY = Mathf.Min(minY, r.center.y - RoomH / 2f - 1f);
+            maxY = Mathf.Max(maxY, r.center.y + RoomH / 2f + 1f);
+        }
+
+        Vector3 hero = Hero.transform.position;
+        float goalX = ClampView(hero.x, minX, maxX, halfWidth);
+        float goalY = ClampView(hero.y, minY, maxY, halfHeight) - CameraBelowCenter;
+
+        Vector3 now = cam.transform.position;
+        float follow = camSnap ? 1f : 1f - Mathf.Exp(-CameraSmoothing * Time.unscaledDeltaTime);
+        camSnap = false;
+        cam.transform.position = new Vector3(Mathf.Lerp(now.x, goalX, follow), Mathf.Lerp(now.y, goalY, follow), now.z);
+    }
+
+    // keeps the view inside [min, max]; if the whole dungeon already fits on screen, centre it
+    static float ClampView(float v, float min, float max, float half)
+    {
+        if (max - min <= 2f * half) return (min + max) / 2f;
+        return Mathf.Clamp(v, min + half, max - half);
     }
 
     public void FoeDied(FoeController foe)
@@ -464,6 +796,7 @@ public class RoomDirector : MonoBehaviour
             SetDoor(true);                               // room cleared -> unlock the door and heal a bit
             Hero.Heal(15f);
             HudView.Float(Hero.transform.position + Vector3.up * 1.6f, "DOOR UNLOCKED", new Color(0.5f, 1f, 0.6f));
+            if (Rooms[RoomIndex].side) { SpawnChest(); return; }     // optional room: a chest instead of the normal reward
             rewardPending = true;
             Invoke("RoomReward", 0.6f);
         }

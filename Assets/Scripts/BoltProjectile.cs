@@ -56,28 +56,33 @@ public class BoltProjectile : MonoBehaviour
         GameObject go = new GameObject(friendly ? "HeroShot" : "Bolt");
         go.transform.position = pos;
 
-        Sprite sp = SpriteFactory.Circle;
-        Vector2 size = new Vector2(radius * 2f, radius * 2f);
-        switch (look)
+        // pixel art first (arrows, daggers, hammers, bones, glowing orbs...); the old circles / Kenney tiles are the fallback
+        GameObject vis = PixelFx.ProjectileVisual(look, radius, color, attrs, dir, go.transform);
+        if (vis == null)
         {
-            case ShotLook.Arrow: sp = SpriteFactory.Square; size = new Vector2(0.6f, 0.09f); break;
-            case ShotLook.Knife: sp = SpriteFactory.Square; size = new Vector2(0.42f, 0.13f); break;
-            case ShotLook.Crescent: sp = SpriteFactory.Crescent; size = new Vector2(radius * 1.4f, radius * 3.4f); break;
-            case ShotLook.Axe: sp = SpriteFactory.Square; size = new Vector2(radius * 1.4f, radius * 1.4f); break;
-        }
+            Sprite sp = SpriteFactory.Circle;
+            Vector2 size = new Vector2(radius * 2f, radius * 2f);
+            switch (look)
+            {
+                case ShotLook.Arrow: sp = SpriteFactory.Square; size = new Vector2(0.6f, 0.09f); break;
+                case ShotLook.Knife: sp = SpriteFactory.Square; size = new Vector2(0.42f, 0.13f); break;
+                case ShotLook.Crescent: sp = SpriteFactory.Crescent; size = new Vector2(radius * 1.4f, radius * 3.4f); break;
+                case ShotLook.Axe: sp = SpriteFactory.Square; size = new Vector2(radius * 1.4f, radius * 1.4f); break;
+            }
 
-        // arrows / knives / thrown axes use the Kenney weapon tiles (they point up-right, so turn them -45 degrees)
-        Sprite tile = null;
-        switch (look)
-        {
-            case ShotLook.Arrow: tile = SpriteFactory.Tile(SpriteFactory.TileArrow); size = Vector2.one * 0.9f; break;
-            case ShotLook.Knife: tile = SpriteFactory.Tile(SpriteFactory.TileDagger); size = Vector2.one * 0.8f; break;
-            case ShotLook.Axe: tile = SpriteFactory.Tile(SpriteFactory.TileAxe); size = Vector2.one * Mathf.Max(0.9f, radius * 3f); break;
-        }
-        if (tile != null) { sp = tile; color = Color.white; }
+            // arrows / knives / thrown axes use the Kenney weapon tiles (they point up-right, so turn them -45 degrees)
+            Sprite tile = null;
+            switch (look)
+            {
+                case ShotLook.Arrow: tile = SpriteFactory.Tile(SpriteFactory.TileArrow); size = Vector2.one * 0.9f; break;
+                case ShotLook.Knife: tile = SpriteFactory.Tile(SpriteFactory.TileDagger); size = Vector2.one * 0.8f; break;
+                case ShotLook.Axe: tile = SpriteFactory.Tile(SpriteFactory.TileAxe); size = Vector2.one * Mathf.Max(0.9f, radius * 3f); break;
+            }
+            if (tile != null) { sp = tile; color = Color.white; }
 
-        GameObject vis = SpriteFactory.Make("Visual", sp, color, size, 15, go.transform);
-        vis.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg - (tile != null ? 45f : 0f));
+            vis = SpriteFactory.Make("Visual", sp, color, size, 15, go.transform);
+            vis.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg - (tile != null ? 45f : 0f));
+        }
 
         Rigidbody2D rb = go.AddComponent<Rigidbody2D>();
         rb.bodyType = RigidbodyType2D.Kinematic;
@@ -88,6 +93,7 @@ public class BoltProjectile : MonoBehaviour
         col.radius = radius;
 
         BoltProjectile b = go.AddComponent<BoltProjectile>();
+        PixelFx.AttachTrail(go, look, attrs, color);      // embers / frost / wind / sparkles behind the shot
         b.friendly = friendly;
         b.damage = damage;
         if (attrs != null) b.attrs = new List<Attr>(attrs);
@@ -229,6 +235,7 @@ public class BoltProjectile : MonoBehaviour
 
                 float dmg = CurrentDamage();
                 foe.Damage(dmg, attrs);
+                PixelFx.Play(Fx.HitSpark, transform.position, 0.8f, Color.white, 16f, 18);
                 if (splash > 0f) Splash(foe, dmg);
                 if (pierce > 0) pierce--;
                 else Destroy(gameObject);
@@ -245,6 +252,7 @@ public class BoltProjectile : MonoBehaviour
             if (hero != null)
             {
                 hero.Hit(damage, transform.position, source);
+                PixelFx.Play(Fx.HitSpark, transform.position, 0.8f, Color.white, 16f, 18);
                 Destroy(gameObject);
             }
             else if (other.GetComponent<FoeController>() == null)
@@ -263,6 +271,7 @@ public class BoltProjectile : MonoBehaviour
             if (f == null || f == hit || f.IsDead) continue;
             if (Vector2.Distance(p, f.transform.position) <= splashRadius + f.radius) f.Damage(dmg * splash, attrs);
         }
+        if (PixelFx.Burst(attrs, p, splashRadius, splashColor)) return;
         Color c = splashColor; c.a = 0.55f;
         FadeSprite.Spawn(p, Vector2.one * splashRadius * 2f, c, 0.25f, true);
     }
@@ -275,6 +284,7 @@ public class BoltProjectile : MonoBehaviour
             FoeController foe = c.GetComponent<FoeController>();
             if (foe != null) foe.Damage(damage, attrs);
         }
+        if (PixelFx.Burst(attrs, transform.position, aoe, new Color(1f, 0.55f, 0.15f))) return;
         FadeSprite.Spawn(transform.position, new Vector2(aoe * 2f, aoe * 2f), new Color(1f, 0.55f, 0.15f, 0.6f), 0.35f, true);
     }
 }

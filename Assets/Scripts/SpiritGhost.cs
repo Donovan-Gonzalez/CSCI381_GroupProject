@@ -41,7 +41,9 @@ public class SpiritGhost : MonoBehaviour
         g.color = color;
         float size = k == Kind.Thrall ? 0.75f : 0.55f;
         g.sr = SpriteFactory.Make("Body", SpriteFactory.Circle, color, Vector2.one * size, 11, go.transform).GetComponent<SpriteRenderer>();
-        FadeSprite.Spawn(pos, Vector2.one * 0.9f, new Color(color.r, color.g, color.b, 0.5f), 0.25f, true);
+        PixelFx.Dress(g.sr, Fx.Ghost, size * 1.9f, 4f);               // a little pixel ghost
+        if (PixelFx.Play(Fx.MagicBurst, pos, 0.8f, new Color(color.r, color.g, color.b, 0.9f), 16f, 18) == null)
+            FadeSprite.Spawn(pos, Vector2.one * 0.9f, new Color(color.r, color.g, color.b, 0.5f), 0.25f, true);
     }
 
     void OnEnable() { All.Add(this); }
@@ -86,7 +88,8 @@ public class SpiritGhost : MonoBehaviour
         if (life <= 0f)
         {
             if (kind == Kind.Thrall) { Burst(ThrallRadius, ThrallDamage, new Color(0.6f, 0.9f, 1f)); return; }
-            FadeSprite.Spawn(p, Vector2.one * 0.6f, new Color(color.r, color.g, color.b, 0.4f), 0.3f, true);
+            if (PixelFx.Play(Fx.MagicBurst, p, 0.7f, new Color(color.r, color.g, color.b, 0.8f), 16f, 18) == null)
+                FadeSprite.Spawn(p, Vector2.one * 0.6f, new Color(color.r, color.g, color.b, 0.4f), 0.3f, true);
             Destroy(gameObject);
             return;
         }
@@ -103,7 +106,8 @@ public class SpiritGhost : MonoBehaviour
         Vector2 p = transform.position;
         foreach (FoeController f in new List<FoeController>(FoeController.All))
             if (f != null && !f.IsDead && Vector2.Distance(p, f.transform.position) <= radius + f.radius) f.Damage(dmg, attrs);
-        FadeSprite.Spawn(p, Vector2.one * radius * 2f, new Color(fx.r, fx.g, fx.b, 0.6f), 0.3f, true);
+        if (!PixelFx.Burst(attrs, p, radius, fx))
+            FadeSprite.Spawn(p, Vector2.one * radius * 2f, new Color(fx.r, fx.g, fx.b, 0.6f), 0.3f, true);
         Destroy(gameObject);
     }
 

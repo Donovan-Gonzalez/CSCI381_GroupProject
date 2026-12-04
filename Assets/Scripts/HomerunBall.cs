@@ -31,10 +31,17 @@ public class HomerunBall : MonoBehaviour
         b.baseColor = color;
         b.vel = dir.normalized * f.speed;
         b.sr = SpriteFactory.Make("Ball", SpriteFactory.Circle, color, Vector2.one * f.radius * 2f, 15, go.transform).GetComponent<SpriteRenderer>();
+        if (PixelFx.Dress(b.sr, Fx.Ball, 1f, 0))
+        {
+            b.ballK = 1.6f;                                   // the ball picture is 0.625 units across
+            PixelFx.AttachTrail(go, ShotLook.Orb, null, color);      // sparks behind it
+        }
         return b;
     }
 
     // the hero updates this every frame, so switching element changes the ball's attributes
+    float ballK = 1f;
+
     public void SetDef(FunctionDef f, Color color) { def = f; baseColor = color; }
 
     float Damage() { return def.damage * (1f + ComboStep * Combo); }
@@ -101,7 +108,7 @@ public class HomerunBall : MonoBehaviour
 
         // bigger and more golden with combo
         float k = (float)Combo / MaxCombo;
-        sr.transform.localScale = Vector3.one * r * 2f * (1f + 0.5f * k);
+        sr.transform.localScale = Vector3.one * r * 2f * (1f + 0.5f * k) * ballK;
         sr.color = Color.Lerp(baseColor, new Color(1f, 0.85f, 0.3f), k);
     }
 
