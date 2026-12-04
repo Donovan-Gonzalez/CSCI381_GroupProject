@@ -34,7 +34,7 @@ public enum FnKind
     Soldiers,   // summons ghost soldiers that chase enemies (Soul Banner)
     Curse       // curses an enemy: it takes more damage; the curse jumps on death (Soul Banner)
 }
-public enum ShotLook { Orb, Arrow, Knife, Crescent, Axe }        // how a projectile looks
+public enum ShotLook { Orb, Arrow, Knife, Crescent, Axe, Bone, Bullet }        // how a projectile looks
 public enum HeroAbility { Dash, Surge, Blink }                   // character abilities
 
 // One attack ("action"): stats + attributes. Attacks fire automatically at the nearest enemy.
@@ -140,8 +140,16 @@ public static class CombatData
     {
         FunctionDef f = new FunctionDef
         {
-            name = name, desc = desc, kind = FnKind.Projectile, look = look, damage = dmg, speed = speed,
-            range = range, radius = radius, pierce = pierce, cooldown = cd
+            name = name,
+            desc = desc,
+            kind = FnKind.Projectile,
+            look = look,
+            damage = dmg,
+            speed = speed,
+            range = range,
+            radius = radius,
+            pierce = pierce,
+            cooldown = cd
         };
         f.attrs.AddRange(a);
         return f;
@@ -424,9 +432,9 @@ public static class CombatData
                    : f.kind == FnKind.Link ? f.damage.ToString("0") + " + " + f.dot.ToString("0") + "/s"
                    : f.kind == FnKind.Revolver ? f.count + "x" + f.damage.ToString("0") + " (last x2)"
                    : f.kind == FnKind.Bomber ? f.count + "x" + f.damage.ToString("0")
- 
+
                    : f.kind == FnKind.Drain ? f.damage.ToString("0") + "/s"
- 
+
                    : f.kind == FnKind.Curse ? f.damage.ToString("0") + " + " + f.dot.ToString("0") + "/s"
                    : f.kind == FnKind.Homerun ? f.damage.ToString("0") + " +15%/catch"
                    : f.damage.ToString("0");

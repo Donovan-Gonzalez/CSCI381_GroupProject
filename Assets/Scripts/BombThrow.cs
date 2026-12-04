@@ -39,10 +39,13 @@ public class BombThrow : MonoBehaviour
         float h = Mathf.Sin(p * Mathf.PI) * (0.6f + 0.12f * Vector2.Distance(from, to));   // arc height
         bombVis.localPosition = new Vector3(0f, h, 0f);
         bombVis.localRotation = Quaternion.Euler(0f, 0f, -540f * p);
+        if (Random.value < 0.7f)       // sparks from the lit fuse
+            PixelFx.Dot(bombVis.position, Random.insideUnitCircle * 0.2f, 0.6f, 0.3f, new Color(1f, 0.85f, 0.35f), new Color(1f, 0.3f, 0.1f, 0f), 0.09f, 0.02f);
         shadow.transform.localScale = new Vector3(0.45f, 0.2f, 1f) * (1f - 0.4f * Mathf.Sin(p * Mathf.PI));
 
         if (p < 1f) return;
         // landed: the blast circle + the bomb sitting there until it goes off
+        PixelFx.DustPuff(to, 0.9f);
         Blast.Spawn(to, aoe, fuse, damage, attrs, color);
         GameObject sit = SpriteFactory.Make("Bomb", SpriteFactory.Bomb, Color.white, Vector2.one * 0.5f, 17, null);
         sit.transform.position = to;

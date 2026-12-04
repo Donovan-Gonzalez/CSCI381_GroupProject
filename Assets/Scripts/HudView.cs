@@ -86,17 +86,29 @@ public class HudView : MonoBehaviour
         GUI.Label(r, text, label);
     }
 
-    // draws a Kenney tile (weapon icon) with a dark plate behind it; does nothing if the tile or sheet is missing
-    void Icon(Rect r, int tile, Color tint)
+    // draws a weapon icon with a dark plate behind it. Weapons with pixel art (staff, tome, banner, hammer, revolver)
+    // use that; the others use their Kenney tile. Does nothing if neither exists.
+    void WeaponIcon(Rect r, string weaponName, Color tint)
     {
-        Sprite sp = SpriteFactory.Tile(tile);
+        Sprite sp = PixelFx.WeaponIcon(weaponName);
+        if (sp == null) sp = SpriteFactory.Tile(SpriteFactory.WeaponTile(weaponName));
+        DrawIcon(r, sp, tint);
+    }
+
+    void DrawIcon(Rect r, Sprite sp, Color tint)
+    {
         if (sp == null) return;
         Box(r, new Color(0.04f, 0.05f, 0.07f), new Color(0.3f, 0.32f, 0.4f), 1.5f, 6f);
         Texture2D tex = sp.texture;
         Rect uv = new Rect(sp.rect.x / tex.width, sp.rect.y / tex.height, sp.rect.width / tex.width, sp.rect.height / tex.height);
+
+        // fit inside the plate without squashing (a staff is tall and thin, a revolver is wide)
         float pad = r.width * 0.12f;
+        float box = r.width - 2f * pad;
+        float k = Mathf.Min(box / sp.rect.width, box / sp.rect.height);
+        float w = sp.rect.width * k, h = sp.rect.height * k;
         GUI.color = tint;
-        GUI.DrawTextureWithTexCoords(new Rect(r.x + pad, r.y + pad, r.width - 2f * pad, r.height - 2f * pad), tex, uv);
+        GUI.DrawTextureWithTexCoords(new Rect(r.x + (r.width - w) / 2f, r.y + (r.height - h) / 2f, w, h), tex, uv);
         GUI.color = Color.white;
     }
 
@@ -399,7 +411,7 @@ public class HudView : MonoBehaviour
         FunctionDef f = ow.Resolve();
         Color head = active ? Gold : Dim;
         Txt(new Rect(x, r.y + 8f, w, 18f), role + " · " + ow.Def.name, 13, head, TextAnchor.MiddleLeft, true, false);
-        Icon(new Rect(r.xMax - 46f, r.y + 6f, 34f, 34f), SpriteFactory.WeaponTile(ow.Def.name), active ? Color.white : new Color(0.6f, 0.6f, 0.6f));
+        WeaponIcon(new Rect(r.xMax - 46f, r.y + 6f, 34f, 34f), ow.Def.name, active ? Color.white : new Color(0.6f, 0.6f, 0.6f));
         Txt(new Rect(x, r.y + 28f, w, 14f), "action:", 11, Dim, TextAnchor.MiddleLeft, false, false);
         Txt(new Rect(x, r.y + 42f, w + 6f, 24f), f.name, f.name.Length > 16 ? 15 : 17, active ? Color.white : Dim, TextAnchor.MiddleLeft, true, false);
         Txt(new Rect(x, r.y + 68f, w + 6f, 16f), CombatData.StatLine(f), 11, active ? Color.white : Dim, TextAnchor.MiddleLeft, true, false);
@@ -424,21 +436,60 @@ public class HudView : MonoBehaviour
         Fill(new Rect(0f, 0f, vw, 40f), PanelBg);
         Txt(new Rect(16f, 8f, 420f, 24f), rd.Rooms[rd.RoomIndex].name, 18, Color.white, TextAnchor.MiddleLeft, true, false);
 
-        int n = rd.Rooms.Length;
-        float x0 = vw / 2f - n * 30f / 2f;
-        for (int i = 0; i < n; i++)
-        {
-            Color c = new Color(0.25f, 0.27f, 0.33f);
-            if (i < rd.RoomIndex) c = new Color(0.3f, 0.75f, 0.4f);
-            else if (i == rd.RoomIndex) c = Gold;
-            Fill(new Rect(x0 + i * 30f, 13f, 24f, 14f), c);
-        }
 
         Txt(new Rect(vw - 276f, 4f, 260f, 20f), "Enemies left: " + rd.Remaining, 16, Color.white, TextAnchor.MiddleRight, true, false);
         Txt(new Rect(vw - 276f, 22f, 260f, 16f), RoomDirector.Pause.Keys() + " = pause + controls", 11, Dim, TextAnchor.MiddleRight, false, false);
 
         if (rd.DoorOpen && RoomDirector.State == GState.Playing)
-            Txt(new Rect(0f, 44f, vw, 24f), "DOOR UNLOCKED  -  head RIGHT to the next room", 16, new Color(0.5f, 1f, 0.6f), TextAnchor.MiddleCenter, true, false);
+            Txt(new Rect(0f, 44f, vw, 24f), "DOOR UNLOCKED  -  follow the green arrows (side rooms and cleared rooms are open too)", 16, new Color(0.5f, 1f, 0.6f), TextAnchor.MiddleCenter, true, false);
+
+        DrawMiniMap(rd);
+    }
+
+    // the dungeon map in the top-right corner: rooms you've seen (and the ones next to them), joined by their doors
+    void DrawMiniMap(RoomDirector rd)
+    {
+        int n = rd.Rooms.Length;
+        int minX = int.MaxValue, maxX = int.MinValue, minY = int.MaxValue, maxY = int.MinValue;
+        for (int i = 0; i < n; i++)
+        {
+            minX = Mathf.Min(minX, rd.Rooms[i].gx); maxX = Mathf.Max(maxX, rd.Rooms[i].gx);
+            minY = Mathf.Min(minY, rd.Rooms[i].gy); maxY = Mathf.Max(maxY, rd.Rooms[i].gy);
+        }
+        const float cw = 26f, ch = 16f, gx = 12f, gy = 10f;
+        float mw = (maxX - minX) * (cw + gx) + cw, mh = (maxY - minY) * (ch + gy) + ch;
+        float ox = vw - mw - 24f, oy = 52f;
+        Fill(new Rect(ox - 8f, oy - 6f, mw + 16f, mh + 12f), new Color(0f, 0f, 0f, 0.55f));
+
+        for (int pass = 0; pass < 2; pass++)           // pass 0: door lines, pass 1: rooms
+        {
+            for (int i = 0; i < n; i++)
+            {
+                RoomDirector.MapMarker marker = rd.MarkerFor(i);
+                if (marker == RoomDirector.MapMarker.Hidden && i != rd.RoomIndex) continue;
+                float rx = ox + (rd.Rooms[i].gx - minX) * (cw + gx);
+                float ry = oy + (maxY - rd.Rooms[i].gy) * (ch + gy);      // north is up
+                if (pass == 0)
+                {
+                    for (int j = i + 1; j < n; j++)
+                    {
+                        if (!rd.AreLinked(i, j) || (rd.MarkerFor(j) == RoomDirector.MapMarker.Hidden && j != rd.RoomIndex)) continue;
+                        float jx = ox + (rd.Rooms[j].gx - minX) * (cw + gx);
+                        float jy = oy + (maxY - rd.Rooms[j].gy) * (ch + gy);
+                        Fill(new Rect(Mathf.Min(rx, jx) + cw / 2f - 1f, Mathf.Min(ry, jy) + ch / 2f - 1f,
+                                      Mathf.Abs(rx - jx) + 2f, Mathf.Abs(ry - jy) + 2f), new Color(0.5f, 0.52f, 0.6f));
+                    }
+                    continue;
+                }
+                Color col = marker == RoomDirector.MapMarker.Cleared ? new Color(0.3f, 0.75f, 0.4f)
+                          : marker == RoomDirector.MapMarker.Fighting ? new Color(0.85f, 0.3f, 0.3f)
+                          : new Color(0.3f, 0.32f, 0.4f);
+                if (rd.Rooms[i].side && marker != RoomDirector.MapMarker.Cleared) col = Color.Lerp(col, new Color(0.7f, 0.5f, 1f), 0.5f);
+                if (i == rd.Rooms.Length - 1) col = Color.Lerp(col, new Color(1f, 0.5f, 0.2f), 0.5f);
+                Fill(new Rect(rx, ry, cw, ch), col);
+                if (i == rd.RoomIndex) Box(new Rect(rx - 2f, ry - 2f, cw + 4f, ch + 4f), Color.clear, Gold, 2f, 2f);
+            }
+        }
     }
 
     void DrawTip(RoomDirector rd)
@@ -520,7 +571,7 @@ public class HudView : MonoBehaviour
             bool sel = (i == rd.SelectedWeapon);
             Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
             Txt(new Rect(r.x + 14f, r.y + 6f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + w.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
-            Icon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), SpriteFactory.WeaponTile(w.name), Color.white);
+            WeaponIcon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), w.name, Color.white);
             Txt(new Rect(r.x + 14f, r.y + 44f, cw - 28f, 64f), w.blurb, nw > 2 ? 12 : 14, Color.white, TextAnchor.UpperLeft, false, true);
             Txt(new Rect(r.x + 14f, r.y + 112f, cw - 28f, 18f), "Starts with:  <b>" + f.name + "</b>", 14, Color.white, TextAnchor.MiddleLeft, false, false);
             Txt(new Rect(r.x + 14f, r.y + 134f, cw - 28f, 18f), CombatData.StatLine(f), 13, Dim, TextAnchor.MiddleLeft, true, false);
@@ -552,7 +603,7 @@ public class HudView : MonoBehaviour
             bool sel = (i == rd.RewardSel);
             Box(r, new Color(0.11f, 0.12f, 0.17f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
             Txt(new Rect(r.x + 14f, r.y + 8f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + o.title, 22, sel ? Gold : Color.white, TextAnchor.MiddleLeft, true, false);
-            Icon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), SpriteFactory.WeaponTile(o.title), Color.white);
+            WeaponIcon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), o.title, Color.white);
             Txt(new Rect(r.x + 14f, r.y + 50f, cw - 28f, 130f), o.desc, 14, Color.white, TextAnchor.UpperLeft, false, true);
         }
 
