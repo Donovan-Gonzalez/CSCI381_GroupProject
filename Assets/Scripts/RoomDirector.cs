@@ -543,6 +543,7 @@ public class RoomDirector : MonoBehaviour
                 if (Pause.WasPressedThisFrame()) SetState(GState.Paused);
                 UpdateNextArrows();
                 RoomTime += Time.deltaTime;
+                UpdateHitStop();
                 if (Hero != null && !rewardPending) { WatchHero(); WatchChest(); }
                 break;
 
@@ -744,6 +745,27 @@ public class RoomDirector : MonoBehaviour
         OfferReward("CHEST OPENED  -  CHOOSE YOUR REWARD", "A bonus for clearing the optional room.", opts, GState.Playing);
     }
 
+    // ---------------------------------------------------------------- hit-stop + screen shake (big moments)
+    static float hitStopUntil, shakeAmp, shakeT, shakeDur;
+    Vector3 camBase;
+    bool camBaseSet;
+
+    // freezes the game for a split second (it keeps running at 5% speed)
+    public static void HitStop(float seconds) { hitStopUntil = Time.unscaledTime + seconds; }
+
+    public static void Shake(float amplitude, float seconds)
+    {
+        shakeAmp = Mathf.Max(shakeAmp * (shakeDur > 0f ? shakeT / shakeDur : 0f), amplitude);
+        shakeDur = shakeT = seconds;
+    }
+
+    void UpdateHitStop()
+    {
+        if (hitStopUntil <= 0f) return;
+        if (Time.unscaledTime < hitStopUntil) Time.timeScale = 0.05f;
+        else { Time.timeScale = 1f; hitStopUntil = 0f; }
+    }
+
     // ---------------------------------------------------------------- camera
     // Follows the hero and stops at the edge of the dungeon so you never see empty space.
     void LateUpdate()
@@ -769,10 +791,20 @@ public class RoomDirector : MonoBehaviour
         float goalX = ClampView(hero.x, minX, maxX, halfWidth);
         float goalY = ClampView(hero.y, minY, maxY, halfHeight) - CameraBelowCenter;
 
-        Vector3 now = cam.transform.position;
+        if (!camBaseSet) { camBase = cam.transform.position; camBaseSet = true; }
+        Vector3 now = camBase;                                // follow from the un-shaken position
         float follow = camSnap ? 1f : 1f - Mathf.Exp(-CameraSmoothing * Time.unscaledDeltaTime);
         camSnap = false;
-        cam.transform.position = new Vector3(Mathf.Lerp(now.x, goalX, follow), Mathf.Lerp(now.y, goalY, follow), now.z);
+        camBase = new Vector3(Mathf.Lerp(now.x, goalX, follow), Mathf.Lerp(now.y, goalY, follow), now.z);
+
+        Vector3 jolt = Vector3.zero;
+        if (shakeT > 0f)
+        {
+            shakeT -= Time.unscaledDeltaTime;
+            float k = shakeAmp * Mathf.Clamp01(shakeT / shakeDur);
+            jolt = new Vector3(Random.Range(-k, k), Random.Range(-k, k), 0f);
+        }
+        cam.transform.position = camBase + jolt;
     }
 
     // keeps the view inside [min, max]; if the whole dungeon already fits on screen, centre it

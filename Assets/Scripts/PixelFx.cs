@@ -129,6 +129,14 @@ public static class PixelFx
         }
 
         Sprite[] f = frames[(int)fx];
+        // the axe and the dagger fly as the same pictures the hero holds
+        Sprite[] drawn = look == ShotLook.Axe ? PixelDraw.Frames("axe") : look == ShotLook.Knife ? PixelDraw.Frames("dagger") : null;
+        if (drawn != null)
+        {
+            f = drawn;
+            if (look == ShotLook.Knife) { scale = 1.0f; turn = -45f; }      // drawn tip up-right
+            else scale *= 0.9f;
+        }
         GameObject vis = SpriteFactory.Make("Visual", f[0], tint, Vector2.one * scale, 15, parent);
         vis.transform.localRotation = Quaternion.Euler(0f, 0f, angle + turn);
         if (f.Length > 1) vis.AddComponent<FxLoop>().Setup(f, fx == Fx.Orb ? 10f : 8f);
@@ -553,6 +561,7 @@ public class BeamFx : MonoBehaviour
         if (b == null) return false;
         b.ttl = b.ttlMax = Mathf.Max(0.05f, seconds);
         b.flashFrom = from; b.flashTo = to; b.flashColor = color; b.flashStyle = style; b.flashIntensity = intensity;
+        b.Show(from, to, color, style, intensity, 1f);      // place it now, or it draws one frame at (0,0)
         return true;
     }
 

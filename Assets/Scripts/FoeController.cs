@@ -61,6 +61,11 @@ public class FoeController : MonoBehaviour
     float fearT;                    // runs away from the hero and doesn't attack (Soul Banner Wail)
     public bool IsStunned { get { return stunT > 0f; } }
 
+    // the boss resists crowd control: after a stun / freeze or a slow it's immune to that kind for BossCcImmunity
+    // seconds after it wears off, so it can't be locked down (Rock Spike, Shockwave, ice Soul Drain, ice Curse...)
+    public const float BossCcImmunity = 3f;
+    float stunImmuneT, slowImmuneT, resistMsgT;
+
     // Curse (Soul Banner): takes more damage from everything; jumps to the nearest enemy when this one dies
     public const float CurseBonus = 0.25f, IceCurseBonus = 0.5f, FireSpread = 0.25f;
     float curseT, curseDps, curseTick;
@@ -196,6 +201,10 @@ public class FoeController : MonoBehaviour
 
         float dt = Time.deltaTime;
         if (slowT > 0f) slowT -= dt;
+        if (stunImmuneT > 0f) stunImmuneT -= dt;
+        if (slowImmuneT > 0f) slowImmuneT -= dt;
+        if (resistMsgT > 0f) resistMsgT -= dt;
+        if (type == FoeType.Boss) RockPillar.SmashNear(transform.position, radius);
         if (UpdateLink(dt)) return;     // the chain's damage over time killed it
         if (UpdateCurse(dt)) return;    // the curse's damage over time killed it
         if (burnT > 0f)
@@ -394,13 +403,26 @@ public class FoeController : MonoBehaviour
     }
 
     // ---------------- control effects ----------------
-    // stun (frozen = shown as ice). The boss is only stunned half as long.
+    // stun (frozen = shown as ice). The boss is only stunned half as long, then resists stuns for a while.
     public void Stun(float t, bool frozen = false)
     {
         if (dead || t <= 0f) return;
-        if (type == FoeType.Boss) t *= 0.5f;
+        if (type == FoeType.Boss)
+        {
+            if (stunImmuneT > 0f) { ShowResist(); return; }
+            t *= 0.5f;
+            stunImmuneT = t + BossCcImmunity;
+        }
         if (t > stunT) { stunT = t; frozenLook = frozen; }
         knockT = 0f;
+    }
+
+    // "RESIST" over the boss when it shrugs off crowd control (at most once a second)
+    void ShowResist()
+    {
+        if (resistMsgT > 0f) return;
+        resistMsgT = 1f;
+        HudView.Float(transform.position + Vector3.up * (radius + 0.7f), "RESIST", new Color(0.8f, 0.8f, 0.85f));
     }
 
     // fear: runs away from the hero. The boss isn't scared.
@@ -410,7 +432,17 @@ public class FoeController : MonoBehaviour
         fearT = Mathf.Max(fearT, t);
     }
 
-    public void Chill(float t) { if (!dead) slowT = Mathf.Max(slowT, t); }
+    // quiet = don't show RESIST (element hits land constantly, the boss would say it every second)
+    public void Chill(float t, bool quiet = false)
+    {
+        if (dead || t <= 0f) return;
+        if (type == FoeType.Boss)
+        {
+            if (slowImmuneT > 0f) { if (!quiet) ShowResist(); return; }
+            slowImmuneT = t + BossCcImmunity;
+        }
+        slowT = Mathf.Max(slowT, t);
+    }
 
     // strength < 1 = a weak burn (Fire Curse spread). A weak burn never replaces a stronger one that's still going.
     public void Ignite(float strength = 1f)
@@ -666,7 +698,7 @@ public class FoeController : MonoBehaviour
         }
 
         // element special effects
-        if (attrs.Contains(Attr.Frozen)) slowT = CombatData.SlowTime;                    // Frozen = slows the target
+        if (attrs.Contains(Attr.Frozen)) Chill(CombatData.SlowTime, true);               // Frozen = slows the target (the boss resists repeats)
         if (attrs.Contains(Attr.Fire)) Ignite();   // Fire = burns
 
         ShareLinkedDamage(final);

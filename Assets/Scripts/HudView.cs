@@ -14,6 +14,7 @@ public class HudView : MonoBehaviour
         public string text;
         public Color color;
         public float t;
+        public int size = 17;
     }
 
     static readonly List<FloatText> floats = new List<FloatText>();
@@ -22,6 +23,14 @@ public class HudView : MonoBehaviour
     {
         FloatText f = new FloatText();
         f.pos = pos; f.text = text; f.color = color;
+        floats.Add(f);
+    }
+
+    // a big one for special moments (HOME RUN!!)
+    public static void FloatBig(Vector3 pos, string text, Color color, int size)
+    {
+        FloatText f = new FloatText();
+        f.pos = pos; f.text = text; f.color = color; f.size = size;
         floats.Add(f);
     }
 
@@ -90,7 +99,8 @@ public class HudView : MonoBehaviour
     // use that; the others use their Kenney tile. Does nothing if neither exists.
     void WeaponIcon(Rect r, string weaponName, Color tint)
     {
-        Sprite sp = PixelFx.WeaponIcon(weaponName);
+        Sprite sp = PixelDraw.Icon(weaponName);                  // sword, axe, dagger, hammer
+        if (sp == null) sp = PixelFx.WeaponIcon(weaponName);
         if (sp == null) sp = SpriteFactory.Tile(SpriteFactory.WeaponTile(weaponName));
         DrawIcon(r, sp, tint);
     }
@@ -251,7 +261,8 @@ public class HudView : MonoBehaviour
             Vector2 p = ToGui(f.pos + Vector3.up * (f.t * 0.9f));
             Color c = f.color;
             c.a = 1f - f.t;
-            Txt(new Rect(p.x - 100f, p.y - 12f, 200f, 24f), f.text, 17, c, TextAnchor.MiddleCenter, true, false);
+            float w = 200f + (f.size - 17) * 12f, hgt = f.size + 8f;
+            Txt(new Rect(p.x - w / 2f, p.y - hgt / 2f, w, hgt), f.text, f.size, c, TextAnchor.MiddleCenter, true, false);
         }
     }
 
@@ -283,7 +294,11 @@ public class HudView : MonoBehaviour
             Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [" + HeroController.Ability.Keys() + "]  Dash", 13, Color.white, TextAnchor.MiddleLeft, true, false);
             for (int i = 0; i < 2; i++)
                 Box(new Rect(130f + i * 26f, 600f, 20f, 20f), i < h.DashCharges ? h.heroColor : new Color(0.25f, 0.27f, 0.33f), Color.clear, 0f, 4f);
-            Txt(new Rect(186f, 594f, 150f, 44f), "Dash, then a melee hit = Dash Slash", 11, Dim, TextAnchor.MiddleLeft, false, true);
+            string dnote = "Dash, then a melee hit = Dash Slash";
+            if (h.Equipped.Resolve().kind == FnKind.Homerun)      // Homerun: bases + charge
+                dnote = h.HomerunCharged ? "Hammer CHARGED x" + h.HomerunCharge + " - catch the ball!"
+                      : "Bases " + h.HomerunCombo + "/" + HomerunBall.MaxCombo + "  [" + HeroController.Special.Keys() + "] charge";
+            Txt(new Rect(186f, 594f, 150f, 44f), dnote, 11, h.HomerunCharged ? new Color(1f, 0.85f, 0.3f) : Dim, TextAnchor.MiddleLeft, false, true);
         }
         else if (h.ability == HeroAbility.Blink)
         {
@@ -513,7 +528,7 @@ public class HudView : MonoBehaviour
             { HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys(), "Switch weapon  (primary / secondary)" },
             { HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys(), "Switch element  (none / Ignite / Chill)" },
             { HeroController.Ability.Keys(), "Character ability  (Vanguard: Dash, Ember: Surge, Sorcerer: Blink)" },
-            { HeroController.Special.Keys(), "Special  (Soul Banner: Soul Burst - release your souls)" },
+            { HeroController.Special.Keys(), "Special  (Soul Banner: Soul Burst / Hammer Homerun: charge the hammer)" },
             { RoomDirector.Pause.Keys(), "Pause" }
         };
 

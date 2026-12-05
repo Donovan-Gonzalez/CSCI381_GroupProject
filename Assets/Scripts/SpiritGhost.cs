@@ -20,6 +20,7 @@ public class SpiritGhost : MonoBehaviour
     List<Attr> attrs;
     Color color;
     SpriteRenderer sr;
+    bool drawn;          // colored pixel art: shown in its own colors, not tinted
 
     public static int Count(Kind k)
     {
@@ -41,7 +42,10 @@ public class SpiritGhost : MonoBehaviour
         g.color = color;
         float size = k == Kind.Thrall ? 0.75f : 0.55f;
         g.sr = SpriteFactory.Make("Body", SpriteFactory.Circle, color, Vector2.one * size, 11, go.transform).GetComponent<SpriteRenderer>();
-        PixelFx.Dress(g.sr, Fx.Ghost, size * 1.9f, 4f);               // a little pixel ghost
+        // wailing ghost / flaming skull (Fire) / ice wraith (Ice); the old atlas ghost if those fail
+        string art = k == Kind.Bomber ? "skull" : k == Kind.Thrall ? "ice" : "ghost";
+        g.drawn = PixelDraw.Dress(g.sr, art, k == Kind.Bomber ? 0.95f : size * 2f, k == Kind.Bomber ? 10f : 3f);
+        if (!g.drawn) PixelFx.Dress(g.sr, Fx.Ghost, size * 1.9f, 4f);
         if (PixelFx.Play(Fx.MagicBurst, pos, 0.8f, new Color(color.r, color.g, color.b, 0.9f), 16f, 18) == null)
             FadeSprite.Spawn(pos, Vector2.one * 0.9f, new Color(color.r, color.g, color.b, 0.5f), 0.25f, true);
     }
@@ -96,7 +100,8 @@ public class SpiritGhost : MonoBehaviour
 
         // ghostly bob + fade near the end
         float a = Mathf.Clamp01(life / 0.5f) * (0.65f + 0.15f * Mathf.Sin(Time.time * 8f + p.x));
-        sr.color = new Color(color.r, color.g, color.b, a);
+        if (drawn) sr.color = new Color(1f, 1f, 1f, kind == Kind.Bomber ? Mathf.Min(1f, a + 0.25f) : a + 0.1f);
+        else sr.color = new Color(color.r, color.g, color.b, a);
         sr.transform.localPosition = new Vector3(0f, 0.08f * Mathf.Sin(Time.time * 5f + p.y), 0f);
     }
 

@@ -10,6 +10,7 @@ public class BoltProjectile : MonoBehaviour
     float damage;
     List<Attr> attrs = new List<Attr>();
     int pierce;
+    float falloff = 1f;      // damage multiplier after each enemy a piercing shot goes through
     float aoe;
     float life = 3.5f;
     readonly HashSet<FoeController> alreadyHit = new HashSet<FoeController>();
@@ -108,6 +109,24 @@ public class BoltProjectile : MonoBehaviour
         b.baseScale = vis.transform.localScale;
         return b;
     }
+
+    // swap the shot's picture (Homerun ice fan: ice shards). turn = rotation so the picture's front points along the flight
+    public void Restyle(Sprite sprite, float scale, float turn)
+    {
+        if (visual == null || sprite == null) return;
+        SpriteRenderer vsr = visual.GetComponent<SpriteRenderer>();
+        if (vsr == null) return;
+        FxLoop loop = visual.GetComponent<FxLoop>();
+        if (loop != null) Destroy(loop);
+        vsr.sprite = sprite;
+        vsr.color = Color.white;
+        visual.localScale = Vector3.one * scale;
+        Vector2 v = rb.linearVelocity;
+        visual.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg + turn);
+        baseScale = visual.localScale;
+    }
+
+    public void SetFalloff(float k) { falloff = k > 0f ? k : 1f; }
 
     // Arcane Orb: hits harder the farther it flies (x1 at the hero, x`maxMult` after `dist`)
     public void SetGrowth(float maxMult, float dist)
@@ -237,7 +256,7 @@ public class BoltProjectile : MonoBehaviour
                 foe.Damage(dmg, attrs);
                 PixelFx.Play(Fx.HitSpark, transform.position, 0.8f, Color.white, 16f, 18);
                 if (splash > 0f) Splash(foe, dmg);
-                if (pierce > 0) pierce--;
+                if (pierce > 0) { pierce--; damage *= falloff; }
                 else Destroy(gameObject);
             }
             else if (other.GetComponent<HeroController>() == null && other.GetComponent<RockPillar>() == null)   // the hero's own pillars don't block the hero's shots
