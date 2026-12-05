@@ -68,6 +68,7 @@ public class FunctionDef
     public float stun;        // Shockwave / RockSpike: seconds the enemies hit are stunned
     public float crack;       // RockSpike: damage to enemies the crack runs past (they're also slowed)
     public float flight;      // Bomb: seconds the bomb is in the air
+    public float falloff;     // piercing shots: damage multiplier after each enemy it goes through (0 = no change)
     public bool arcane;       // Sorcerer attacks: no attribute (never resisted, never a weakness), purple when no element
     public List<Attr> attrs = new List<Attr>();
     public int element = -1;  // -1 = no element, otherwise index into CombatData.ElementNames
@@ -132,6 +133,15 @@ public static class CombatData
     static FunctionDef Knock(FunctionDef f, float push)
     {
         f.knockback = push;
+        return f;
+    }
+
+    // Bow default: goes through 3 enemies, -30% damage after each one
+    static FunctionDef PiercingShot()
+    {
+        FunctionDef f = ShotFn("Piercing Shot", "An arrow that goes through up to 3 enemies - 30% weaker after each one",
+                               ShotLook.Arrow, 12f, 14f, 8f, 0.12f, 3, 0.75f, Attr.Puncture);
+        f.falloff = 0.7f;
         return f;
     }
 
@@ -208,10 +218,10 @@ public static class CombatData
         new WeaponDef
         {
             name = "Bow",
-            blurb = "Medium-speed single SHOT with high damage.\nActions to learn: Triple Shot (fan of 3) / Arrow Rain (area)",
+            blurb = "PIERCING SHOT: an arrow that goes through up to 3 enemies (weaker after each).\nActions to learn: Triple Shot (fan of 3) / Arrow Rain (area)",
             actions = new[]
             {
-                ShotFn("Shot", "One arrow, high single-target damage", ShotLook.Arrow, 12f, 14f, 8f, 0.12f, 0, 0.75f, Attr.Puncture),
+                PiercingShot(),
                 new FunctionDef
                 {
                     name = "Triple Shot", desc = "Three arrows in a fan - damage is spread out", kind = FnKind.Volley,
@@ -296,7 +306,7 @@ public static class CombatData
                 },
                 new FunctionDef
                 {
-                    name = "Homerun", desc = "Bat a stone ball around the room - each catch in a row adds +15% damage (max +75%). Miss it and the combo resets",
+                    name = "Homerun", desc = "Bat a ball around the room - each catch is a base (SINGLE, DOUBLE, TRIPLE, HOME RUN), +20% damage each. Miss it and the combo resets. E: spend the bases to charge the hammer - the next catch is a special shot (15 per base). Enemies up close get a light bat swing",
                     kind = FnKind.Homerun, damage = 10f, speed = 9f, range = 8f, radius = 0.3f, cooldown = 1.5f, count = 6, duration = 5f,
                     attrs = new List<Attr> { Attr.Impact }
                 }
@@ -323,8 +333,8 @@ public static class CombatData
                 },
                 new FunctionDef
                 {
-                    name = "Bomber", desc = "A plane's shadow, then 5 explosions in a row from you toward the enemy",
-                    kind = FnKind.Bomber, damage = 12f, range = 7f, aoe = 1.1f, delay = 0.5f, tick = 0.12f, spread = 1.2f, count = 5,
+                    name = "Bomber", desc = "Radio in a plane: its shadow passes, then 5 explosions in a row centered on the enemy",
+                    kind = FnKind.Bomber, damage = 12f, range = 8.5f, aoe = 1.1f, delay = 0.5f, tick = 0.12f, spread = 1.2f, count = 5,
                     cooldown = 2.5f, attrs = new List<Attr> { Attr.Impact }
                 }
             }
@@ -436,7 +446,7 @@ public static class CombatData
                    : f.kind == FnKind.Drain ? f.damage.ToString("0") + "/s"
 
                    : f.kind == FnKind.Curse ? f.damage.ToString("0") + " + " + f.dot.ToString("0") + "/s"
-                   : f.kind == FnKind.Homerun ? f.damage.ToString("0") + " +15%/catch"
+                   : f.kind == FnKind.Homerun ? f.damage.ToString("0") + " +20%/base"
                    : f.damage.ToString("0");
         string second;
         if (f.kind == FnKind.Rain || f.kind == FnKind.Chant || f.kind == FnKind.Bomb || f.kind == FnKind.Bomber) second = "AOE " + f.aoe.ToString("0.#");

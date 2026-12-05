@@ -97,6 +97,12 @@ public class HeroController : MonoBehaviour
     // Hammer Homerun
     HomerunBall ball;
     float ballRespawn;
+    float batCd;                                  // close-range bat swing while the ball is out
+    const float BatReach = 1.5f, BatDamage = 6f, BatCooldown = 0.6f, BatKnockback = 3f;
+    public int HomerunCharge { get; private set; }        // bases spent with E; the next catch fires the special
+    public bool HomerunCharged { get { return HomerunCharge > 0; } }
+    public int HomerunCombo { get { return ball != null ? ball.Combo : 0; } }
+    public int ConsumeHomerunCharge() { int c = HomerunCharge; HomerunCharge = 0; return c; }
 
     // Firearms Revolver: the drum next to the hero shows the bullets
     public int Ammo { get; private set; } = 6;
@@ -188,11 +194,14 @@ public class HeroController : MonoBehaviour
     {
         if (held == null) return;
         string wn = Equipped.Def.name;
-        if (wn == heldName) return;
-        heldName = wn;
+        FnKind act = Equipped.Resolve().kind;
+        string key = wn == "Firearms" ? wn + act : wn;      // the Firearms hand changes with the action: revolver / bomb / radio
+        if (key == heldName) return;
+        heldName = key;
 
         float pixelRot, pixelScale;
-        Sprite pixelSp = PixelFx.HeldWeapon(wn, out pixelRot, out pixelScale);     // staff, tome, banner, hammer
+        Sprite pixelSp = PixelDraw.Held(wn, act, out pixelRot, out pixelScale);    // sword, axe, dagger, bow, hammer, bomb, radio
+        if (pixelSp == null) pixelSp = PixelFx.HeldWeapon(wn, out pixelRot, out pixelScale);     // staff, tome, banner, revolver
         heldScaleMul = pixelSp != null ? pixelScale : 1f;
         Sprite sp = pixelSp != null ? pixelSp : SpriteFactory.Tile(SpriteFactory.WeaponTile(wn));
         heldHasSprite = sp != null;
@@ -243,6 +252,7 @@ public class HeroController : MonoBehaviour
             if (p >= 1f) animKind = 0;
         }
         heldPivot.localRotation = Quaternion.Euler(0f, 0f, sweep);
+        heldPivot.localScale = new Vector3(1f, Face.x < -0.05f ? -1f : 1f, 1f);     // facing left: mirror, so nothing is held upside down
         held.transform.localPosition = new Vector3(x, 0f, 0f);
         held.transform.localScale = Vector3.one * scale * heldScaleMul;
     }
@@ -366,6 +376,10 @@ public class HeroController : MonoBehaviour
             if (inRange) Attack(f, Target);
         }
         if (eq.id == CombatData.SoulBanner) UpdateWail();     // Soul Banner passive, whatever action is on
+        if (heldHasSprite)                                    // charged Homerun: the hammer glows gold
+            heldSr.color = f.kind == FnKind.Homerun && HomerunCharged
+                ? Color.Lerp(new Color(1f, 0.85f, 0.3f), Color.white, 0.25f + 0.25f * Mathf.Sin(Time.time * 10f))
+                : Color.white;
         if (f.kind == FnKind.Deflect && GuardCooldown <= 0f)
         {
             BoltProjectile shot = IncomingShot(f.reach + 0.4f);   // same distance DeflectShots catches
@@ -560,12 +574,17 @@ public class HeroController : MonoBehaviour
             case FnKind.Bomber:
                 {
                     // shadow glides over the line; each explosion's circle shows, then they go off one after another
+                    // the row of blasts is centered on the enemy (but never closer than 1.5 to the hero)
                     Vector2 from = transform.position;
                     Vector2 dir = Face;
-                    Vector2 end = from + dir * f.spread * (f.count + 0.5f);
-                    BomberShadow.Spawn(from, end, f.delay + f.tick * f.count);
+                    float dist = target != null ? Vector2.Distance(from, target.transform.position) : f.range * 0.6f;
+                    float first = Mathf.Max(1.5f, dist - f.spread * (f.count - 1) * 0.5f);
+                    Vector2 start = from + dir * (first - f.spread);
+                    Vector2 end = from + dir * (first + f.spread * f.count);
+                    BomberShadow.Spawn(start, end, f.delay + f.tick * f.count);
                     for (int i = 0; i < f.count; i++)
-                        Blast.Spawn(from + dir * f.spread * (i + 1), f.aoe, f.delay + f.tick * i, f.damage, f.attrs, col);
+                        Blast.Spawn(from + dir * (first + f.spread * i), f.aoe, f.delay + f.tick * i, f.damage, f.attrs, col);
+                    StartWeaponAnim(3, 0.25f, 0f, 0f, 0f);         // raises the radio
                     break;
                 }
             case FnKind.Curse:
@@ -667,6 +686,7 @@ public class HeroController : MonoBehaviour
         BoltProjectile b = BoltProjectile.Create(origin, dir, f.speed, f.damage, f.attrs, f.radius, true, col, f.pierce, f.aoe, look);
         if (f.growth > 1f) b.SetGrowth(f.growth, f.range);
         if (f.splash > 0f) b.SetSplash(f.splash, f.splashRadius, col);
+        if (f.falloff > 0f) b.SetFalloff(f.falloff);
     }
 
     // ---------------- Sorcerer: Staff ----------------
@@ -849,6 +869,7 @@ public class HeroController : MonoBehaviour
     void UseSpecial()
     {
         if (Equipped.id == CombatData.SoulBanner) { SoulBurst(); return; }
+        if (Equipped.Resolve().kind == FnKind.Homerun) { ChargeHammer(); return; }
         if (Time.time > noSpecialMsgT)
         {
             noSpecialMsgT = Time.time + 1f;
@@ -893,6 +914,7 @@ public class HeroController : MonoBehaviour
 
     // ---------------- souls you can see ----------------
     // one ghost flame per soul circling the hero (only while the banner is in hand); all brighter + pulsing when full
+    bool wispArt;
     void UpdateSoulWisps(bool show)
     {
         int want = show ? Souls : 0;
@@ -900,7 +922,7 @@ public class HeroController : MonoBehaviour
         {
             SpriteRenderer w = SpriteFactory.Make("Soul", SpriteFactory.Circle, CombatData.SoulColor, Vector2.one * 0.22f, 13, transform)
                                             .GetComponent<SpriteRenderer>();
-            PixelFx.Dress(w, Fx.Wisp, 0.55f, 9f);                 // a flickering pixel soul
+            wispArt = PixelFx.Dress(w, Fx.Wisp, 0.55f, 9f);       // a flickering pixel soul
             soulWisps.Add(w);
         }
         while (soulWisps.Count > want)
@@ -919,7 +941,8 @@ public class HeroController : MonoBehaviour
             float bob = 0.06f * Mathf.Sin(Time.time * 6f + i);
             soulWisps[i].transform.localPosition = new Vector3(Mathf.Cos(a) * 1.25f, Mathf.Sin(a) * 1.25f + bob, 0f);
             float pulse = full ? 0.75f + 0.25f * Mathf.Sin(Time.time * 8f) : 0.7f + 0.1f * Mathf.Sin(Time.time * 5f + i);
-            soulWisps[i].transform.localScale = Vector3.one * (full ? 0.3f : 0.22f) * (0.9f + 0.2f * pulse);
+            float ws = wispArt ? (full ? 0.55f : 0.45f) : (full ? 0.3f : 0.22f);       // the pixel soul is ~0.8 units tall at 0.45
+            soulWisps[i].transform.localScale = Vector3.one * ws * (0.9f + 0.2f * pulse);
             Color c = full ? Color.Lerp(CombatData.SoulColor, Color.white, 0.35f) : CombatData.SoulColor;
             c.a = pulse;
             soulWisps[i].color = c;
@@ -987,6 +1010,14 @@ public class HeroController : MonoBehaviour
     {
         if (drum == null) drum = RevolverDrum.Create(transform);
         drum.Show(true);
+        if (!reloading && Ammo < f.count && !AnyFoeAlive())     // room cleared with a half-empty drum: reload now
+        {
+            reloading = true;
+            reloadLoaded = 0;
+            reloadDur = f.duration;
+            cd = f.duration;
+            HudView.Float(transform.position + Vector3.up * 0.9f, "RELOAD", new Color(0.8f, 0.8f, 0.85f));
+        }
         if (reloading)
         {
             int target = cd <= 0f ? f.count : Mathf.Clamp(Mathf.FloorToInt((1f - cd / reloadDur) * f.count), 0, f.count);
@@ -1007,15 +1038,58 @@ public class HeroController : MonoBehaviour
         drum.Set(drumMask, drumSteps);
     }
 
+    static bool AnyFoeAlive()
+    {
+        foreach (FoeController foe in FoeController.All) if (foe != null && !foe.IsDead) return true;
+        return false;
+    }
+
     // ---------------- Hammer: Homerun ----------------
     void UpdateHomerun(FunctionDef f, float dt)
     {
         Color col = AttackColor(f);
+        UpdateBat(f, dt);
         if (ball != null) { ball.SetDef(f, col); return; }
         if (ballRespawn > 0f) { ballRespawn -= dt; return; }
         if (Target == null || Vector2.Distance(transform.position, Target.transform.position) > f.range + Target.radius) return;
         ball = HomerunBall.Spawn(this, f, col, Face);
         PlayBatSwing(Face);
+    }
+
+    // E with Homerun: spend the current bases to charge the hammer. The charge stays even if the ball is dropped;
+    // the next time the hero bats the ball it becomes the special shot (HomerunSpecial).
+    void ChargeHammer()
+    {
+        Vector3 above = transform.position + Vector3.up * 1.1f;
+        if (HomerunCharged) { HudView.Float(above, "Already charged", new Color(1f, 0.85f, 0.3f)); return; }
+        if (ball == null || ball.Combo <= 0) { HudView.Float(above, "No bases", new Color(0.7f, 0.7f, 0.75f)); return; }
+        HomerunCharge = ball.Combo;
+        ball.SpendCombo();
+        HudView.Float(above, "CHARGED x" + HomerunCharge, new Color(1f, 0.85f, 0.3f));
+        PixelFx.Play(Fx.Sparkle, (Vector2)transform.position + Face * 0.5f, 1.2f, new Color(1f, 0.85f, 0.3f), 14f, 18);
+    }
+
+    // enemies that get close while the ball is out take a light bat swing
+    void UpdateBat(FunctionDef f, float dt)
+    {
+        if (batCd > 0f) { batCd -= dt; return; }
+        Vector2 pos = transform.position;
+        FoeController near = null;
+        float best = float.MaxValue;
+        foreach (FoeController foe in FoeController.All)
+        {
+            if (foe == null || foe.IsDead) continue;
+            float d = Vector2.Distance(pos, foe.transform.position) - foe.radius;
+            if (d <= BatReach && d < best) { best = d; near = foe; }
+        }
+        if (near == null) return;
+        batCd = BatCooldown;
+        Vector2 to = (Vector2)near.transform.position - pos;
+        near.Damage(BatDamage, f.attrs, true);
+        near.Knockback(to, BatKnockback);
+        Color sc = AttackColor(f); sc.a = 0.6f;
+        SwingFx.Spawn(transform, Angle(to), 120f, BatReach, sc, swingDir, f.attrs);
+        PlayBatSwing(to);
     }
 
     public void OnBallDropped()

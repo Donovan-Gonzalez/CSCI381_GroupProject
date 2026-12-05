@@ -17,8 +17,20 @@ public class AreaStrike : MonoBehaviour
     SpriteRenderer marker;
     SpriteRenderer rim;
     bool pixel;
+    bool burning;       // fire ground (Homerun meteor): flames instead of arrows
 
-    public static void Spawn(Vector2 pos, float radius, float duration, float tick, float damage, List<Attr> attrs, Color color)
+    // burning ground: same damage ticks, but it shows flames licking up from scorched ground instead of arrows
+    public static void SpawnFire(Vector2 pos, float radius, float duration, float tick, float damage, List<Attr> attrs)
+    {
+        AreaStrike a = Spawn(pos, radius, duration, tick, damage, attrs, new Color(1f, 0.45f, 0.15f));
+        a.burning = true;
+        a.gameObject.name = "BurningGround";
+        a.pixel = false;
+        a.rim.sprite = SpriteFactory.Circle;
+        a.rim.transform.localScale = Vector3.one * (radius * 2f + 0.12f);
+    }
+
+    public static AreaStrike Spawn(Vector2 pos, float radius, float duration, float tick, float damage, List<Attr> attrs, Color color)
     {
         GameObject go = new GameObject("ArrowRain");
         go.transform.position = pos;
@@ -38,6 +50,7 @@ public class AreaStrike : MonoBehaviour
         a.pixel = PixelFx.Dress(a.rim, Fx.RuneCircle, radius * 2f + 0.3f, 0);      // a pixel rune circle on the ground
         a.marker = SpriteFactory.Make("Zone", SpriteFactory.Circle, new Color(0.05f, 0.05f, 0.08f, 0.55f),
                                       Vector2.one * radius * 2f, 3, go.transform).GetComponent<SpriteRenderer>();
+        return a;
     }
 
     void Update()
@@ -55,9 +68,20 @@ public class AreaStrike : MonoBehaviour
         rim.color = new Color(color.r, color.g, color.b, (pixel ? 0.7f + 0.3f * pulse : 0.3f + 0.35f * pulse) * k);
         marker.color = new Color(color.r * 0.25f, color.g * 0.25f, color.b * 0.25f, 0.5f * k);
 
+        if (burning)        // flames flicker up all over the scorched patch
+        {
+            streakT -= dt;
+            if (streakT <= 0f)
+            {
+                streakT = 0.08f;
+                Vector2 fp = (Vector2)transform.position + Random.insideUnitCircle * radius * 0.85f;
+                if (PixelFx.Play(Fx.FireSmall, fp, Random.Range(0.45f, 0.7f), Color.white, 12f, 8) == null)
+                    FadeSprite.Spawn(fp, Vector2.one * 0.3f, new Color(1f, 0.5f, 0.15f, 0.8f), 0.25f, true);
+                PixelFx.Embers(fp, 1, 0.3f);
+            }
+        }
         // falling arrow streaks the whole time
-        streakT -= dt;
-        if (streakT <= 0f)
+        else if ((streakT -= dt) <= 0f)
         {
             streakT = 0.05f;
             Vector2 p = (Vector2)transform.position + Random.insideUnitCircle * radius * 0.9f;

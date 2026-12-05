@@ -2,12 +2,15 @@ using System.Collections.Generic;
 using UnityEngine;
 
 // The Hammer's Homerun ball. Flies straight, bounces off walls and enemies (hitting them).
-// When it comes back near the hero, the hero bats it at the nearest enemy: every catch in a row
-// adds +15% damage (max 5 = +75%). Too many bounces or too long without a catch = dropped, combo lost.
+// When it comes back near the hero, the hero bats it at the nearest enemy: every catch in a row is a base
+// (SINGLE, DOUBLE, TRIPLE, HOME RUN) and adds +20% damage (max +80%). Too many bounces or too long without a
+// catch = dropped, combo lost. E spends the combo to charge the hammer: the next catch is a special shot
+// (see HomerunSpecial). The ball's look follows the element: stone / fireball / ice ball.
 public class HomerunBall : MonoBehaviour
 {
-    public const int MaxCombo = 5;
-    public const float ComboStep = 0.15f;
+    public const int MaxCombo = 4;
+    public const float ComboStep = 0.2f;
+    static readonly string[] Bases = { "SINGLE!", "DOUBLE!", "TRIPLE!", "HOME RUN!" };
     const float CatchRadius = 1.5f;
 
     public int Combo { get; private set; }
@@ -31,18 +34,49 @@ public class HomerunBall : MonoBehaviour
         b.baseColor = color;
         b.vel = dir.normalized * f.speed;
         b.sr = SpriteFactory.Make("Ball", SpriteFactory.Circle, color, Vector2.one * f.radius * 2f, 15, go.transform).GetComponent<SpriteRenderer>();
-        if (PixelFx.Dress(b.sr, Fx.Ball, 1f, 0))
-        {
-            b.ballK = 1.6f;                                   // the ball picture is 0.625 units across
-            PixelFx.AttachTrail(go, ShotLook.Orb, null, color);      // sparks behind it
-        }
+        b.Restyle();
         return b;
     }
+
+    // 0 = no element (stone), 1 = fire (a burning ball), 2 = ice (frosted ball)
+    int style = -1;
+    int StyleOf(FunctionDef f)
+    {
+        if (f.attrs.Contains(Attr.Fire)) return 1;
+        if (f.attrs.Contains(Attr.Frozen)) return 2;
+        return 0;
+    }
+
+    void Restyle()
+    {
+        int want = StyleOf(def);
+        if (want == style) return;
+        style = want;
+        FxTrail old = GetComponent<FxTrail>();
+        if (old != null) Destroy(old);
+        if (flame != null) { Destroy(flame.gameObject); flame = null; }
+
+        bool art = PixelFx.Dress(sr, Fx.Ball, 1f, 0);
+        ballK = art ? 1.6f : 1f;                                  // the ball picture is 0.625 units across
+        ballTint = want == 1 ? new Color(1f, 0.62f, 0.35f) : want == 2 ? new Color(0.65f, 0.88f, 1f) : Color.white;
+        if (want == 1)
+        {
+            // Fire: a flame streams off the back of the ball (rotated against its flight in Update)
+            flame = SpriteFactory.Make("Flame", SpriteFactory.Circle, new Color(1f, 0.5f, 0.15f, 0.7f), Vector2.one * 0.5f, 14, transform).GetComponent<SpriteRenderer>();
+            if (PixelFx.Dress(flame, Fx.FireSmall, 1.0f, 12f)) flame.color = Color.white;
+        }
+        if (art) PixelFx.AttachTrail(gameObject, ShotLook.Orb, def.attrs, baseColor);    // magic sparks / embers / frost behind it
+    }
+    SpriteRenderer flame;
+    Color ballTint = Color.white;
 
     // the hero updates this every frame, so switching element changes the ball's attributes
     float ballK = 1f;
 
-    public void SetDef(FunctionDef f, Color color) { def = f; baseColor = color; }
+    public void SetDef(FunctionDef f, Color color) { def = f; baseColor = color; Restyle(); }
+
+    // E: the combo is spent to charge the hammer
+    public void SpendCombo() { Combo = 0; }
 
     float Damage() { return def.damage * (1f + ComboStep * Combo); }
 
@@ -86,6 +120,18 @@ public class HomerunBall : MonoBehaviour
         Vector2 hp = hero.transform.position;
         if (sinceCatch > 0.35f && Vector2.Distance(p, hp) <= CatchRadius && Vector2.Dot(vel, hp - p) > 0f)
         {
+            if (hero.HomerunCharged)
+            {
+                // charged hammer: this catch fires the special shot instead, the ball is used up
+                FoeController target = Nearest(p);
+                Vector2 sdir = target != null ? (Vector2)target.transform.position - p : p - hp;
+                hero.PlayBatSwing(sdir);
+                HomerunSpecial.Launch(hero, p, sdir, def);
+                hero.OnBallDropped();
+                Destroy(gameObject);
+                return;
+            }
+            bool wasMax = Combo >= MaxCombo;
             Combo = Mathf.Min(Combo + 1, MaxCombo);
             bounces = 0;
             sinceCatch = 0f;
@@ -94,7 +140,8 @@ public class HomerunBall : MonoBehaviour
             vel = dir.normalized * def.speed * (1f + 0.05f * Combo);
             lastFoe = null;
             hero.PlayBatSwing(dir);
-            HudView.Float(p + Vector2.up * 0.6f, Combo >= MaxCombo ? "x" + Combo + " MAX!" : "x" + Combo, new Color(1f, 0.85f, 0.3f));
+            HudView.Float(p + Vector2.up * 0.6f, Bases[Combo - 1], new Color(1f, 0.85f, 0.3f));
+            if (Combo >= MaxCombo && !wasMax) HudView.Float(hp + Vector2.up * 1.3f, "[" + HeroController.Special.Keys() + "] charge the hammer", new Color(1f, 0.85f, 0.3f));
         }
 
         // dropped
@@ -109,7 +156,9 @@ public class HomerunBall : MonoBehaviour
         // bigger and more golden with combo
         float k = (float)Combo / MaxCombo;
         sr.transform.localScale = Vector3.one * r * 2f * (1f + 0.5f * k) * ballK;
-        sr.color = Color.Lerp(baseColor, new Color(1f, 0.85f, 0.3f), k);
+        sr.color = Color.Lerp(ballK > 1f ? ballTint : baseColor, new Color(1f, 0.85f, 0.3f), k * 0.7f);
+        if (flame != null && vel.sqrMagnitude > 0.01f)       // the flame's top points away from where the ball is going
+            flame.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(-vel.y, -vel.x) * Mathf.Rad2Deg - 90f);
     }
 
     static FoeController Nearest(Vector2 p)
