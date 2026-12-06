@@ -505,6 +505,10 @@ public class HudView : MonoBehaviour
                 if (i == rd.RoomIndex) Box(new Rect(rx - 2f, ry - 2f, cw + 4f, ch + 4f), Color.clear, Gold, 2f, 2f);
             }
         }
+
+        // the stage + the seed of this run (same seed = same dungeons); the testing keys only exist in editor / development builds
+        string seedText = "Stage " + rd.Stage + "/" + RoomDirector.StageCount + "    Seed " + rd.Seed + (Debug.isDebugBuild ? "\n F6 new run   F7 same run   F8 next stage" : "");
+        Txt(new Rect(vw - 276f, oy + mh + 10f, 252f, 30f), seedText, 11, Dim, TextAnchor.MiddleRight, false, false);
     }
 
     void DrawTip(RoomDirector rd)

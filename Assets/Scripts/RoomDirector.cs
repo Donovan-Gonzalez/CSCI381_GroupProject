@@ -65,54 +65,13 @@ public class RoomDirector : MonoBehaviour
     // the room the hero is in right now (other scripts use it as "the room bounds")
     public static Vector2 Center { get; private set; } = new Vector2(0f, -0.4f);
 
-    // ---- The mock has 4 rooms. The full game (per the proposal) would be 3 stages x 3 rooms + boss. ----
-    public readonly RoomDef[] Rooms =
-    {
-        new RoomDef
-        {
-            name = "1-1  Training Hall",
-            tip = "Your attacks fire AUTOMATICALLY at the nearest enemy - just move! BRUTES resist SLASH but are weak to PUNCTURE. Clear the room to learn a new ACTION.",
-            foes = new[] { FoeType.Brute, FoeType.Brute },
-            gx = 0, gy = 0, links = new[] { 1 }
-        },
-        new RoomDef
-        {
-            name = "1-2  Archery Gallery",
-            tip = "ARCHERS shrug off PUNCTURE but burn easily. A yellow line shows where the next arrow flies - step out of it! Clear the room to earn your first ELEMENT.",
-            foes = new[] { FoeType.Archer, FoeType.Archer, FoeType.Brute },
-            gx = 1, gy = 0, links = new[] { 2, 3 }
-        },
-        new RoomDef
-        {
-            name = "1-3  Mage Sanctum",
-            tip = "MAGES resist FIRE but crumple to SLASH. A glowing circle = a big orb is coming: hit them UP CLOSE to interrupt it! Press {elementKeys} to switch element.",
-            foes = new[] { FoeType.Mage, FoeType.Mage, FoeType.Archer },
-            gx = 2, gy = 0, links = new[] { 4, 5 }
-        },
-        // ---- optional side rooms: clear them to open a CHEST ----
-        new RoomDef
-        {
-            name = "Side  Armory Vault",
-            tip = "OPTIONAL ROOM: clear it and a CHEST appears in the middle. You can come back to any cleared room.",
-            foes = new[] { FoeType.Brute, FoeType.Brute, FoeType.Archer },
-            gx = 1, gy = 1, side = true
-        },
-        new RoomDef
-        {
-            name = "Side  Apothecary",
-            tip = "OPTIONAL ROOM: clear it and a CHEST appears in the middle. Mages hit hard - rush them with SLASH!",
-            foes = new[] { FoeType.Archer, FoeType.Archer, FoeType.Mage },
-            gx = 2, gy = -1, side = true
-        },
-        // the boss must stay LAST in this list
-        new RoomDef
-        {
-            name = "BOSS  The Warden",
-            tip = "The Warden's weakness CHANGES each phase. Watch his glowing aura and the WEAK label, then switch element with {elementKeys}!",
-            foes = new[] { FoeType.Boss },
-            gx = 3, gy = 0
-        }
-    };
+    // The rooms of the CURRENT run. RunGenerator.Generate() fills this in every time a run starts
+    // (random main path, side rooms, enemies and names - see RunGenerator.cs). The boss is always the LAST entry.
+    public RoomDef[] Rooms { get; private set; }
+    public int Seed { get; private set; }               // the seed of the whole run: same seed = same dungeons (shown under the mini-map)
+    public int Stage { get; private set; } = 1;         // which stage you are in (1..StageCount)
+    public const int StageCount = 4;                    // beat the boss of the last stage to win the run
+    bool advanceAfterReward;                            // the reward on screen is a stage-boss reward: start the next stage when it closes
 
     public int RoomIndex { get; private set; }
     public int Remaining { get; private set; }
@@ -142,7 +101,8 @@ public class RoomDirector : MonoBehaviour
     // ================================================================ DUNGEON MAP
     // How the map works (read this first):
     //  * Rooms[] says WHAT each room is and WHERE it sits on a grid (gx, gy) and who it connects to (links).
-    //  * BuildRoom() builds every room + corridor + door once, at startup. Nothing is loaded or unloaded later.
+    //    It is generated at random for every run by RunGenerator.cs (the seed is shown under the mini-map).
+    //  * BuildRoom() builds every room + corridor + door when a run starts. Nothing is loaded or unloaded during the run.
     //  * The hero walks between rooms. Stepping inside a room that has enemies spawns them and locks its doors.
     //  * Clearing the room unlocks the doors for good, so you can walk back through it any time.
     //  * Side rooms (RoomDef.side) drop a chest when cleared instead of the normal room reward.
@@ -179,6 +139,7 @@ public class RoomDirector : MonoBehaviour
     }
 
     RoomRuntime[] runtime;                // same order as Rooms[]
+    Transform geometryRoot;               // parent of all the floors / walls / doors of the current dungeon
     Camera cam;
     bool camSnap;                         // jump the camera to the hero on the next frame (new run)
     GameObject chestObj;
@@ -192,6 +153,17 @@ public class RoomDirector : MonoBehaviour
         // lease the hero's keys now (its static fields), so they're in the keybinds menu before the first run
         System.Runtime.CompilerServices.RuntimeHelpers.RunClassConstructor(typeof(HeroController).TypeHandle);
         SetState(GState.Title);
+        Seed = NewSeed();
+        Stage = 1;
+        GenerateAndBuild();                   // something to stand on behind the title screen; every run builds a fresh dungeon
+    }
+
+    static int NewSeed() { return Random.Range(10000, 100000); }
+
+    // rolls the dungeon for the current stage (from the run's seed) and builds it (the old one is thrown away)
+    void GenerateAndBuild()
+    {
+        Rooms = RunGenerator.Generate(Seed + (Stage - 1) * 7919, Stage);
         BuildRoom();
     }
 
@@ -222,7 +194,13 @@ public class RoomDirector : MonoBehaviour
     // Builds the whole dungeon once: every room, the corridors between them, and a door blocker in each doorway.
     void BuildRoom()
     {
+        if (geometryRoot != null)
+        {
+            geometryRoot.gameObject.SetActive(false);        // its walls stop blocking right away; Destroy() happens at the end of the frame
+            Destroy(geometryRoot.gameObject);
+        }
         Transform root = new GameObject("RoomGeometry").transform;
+        geometryRoot = root;
         int count = Rooms.Length;
 
         // 1. where each room sits in the world
@@ -446,15 +424,17 @@ public class RoomDirector : MonoBehaviour
         }
     }
 
-    // the door of this room that leads to the lowest-numbered room you haven't been in yet (the main path comes first)
+    // the door of this room that leads to the next room on the main path you haven't been in yet (optional side rooms come last)
     DoorRuntime NextDoor()
     {
         if (runtime == null || Hero == null) return null;
         DoorRuntime best = null;
         foreach (DoorRuntime d in runtime[RoomIndex].doors)
-            if (runtime[d.leadsTo].status == RoomState.Unvisited && (best == null || d.leadsTo < best.leadsTo)) best = d;
+            if (runtime[d.leadsTo].status == RoomState.Unvisited && (best == null || DoorRank(d) < DoorRank(best))) best = d;
         return best;
     }
+
+    int DoorRank(DoorRuntime d) { return d.leadsTo + (Rooms[d.leadsTo].side ? 1000 : 0); }
 
     // pulses the arrows one after another toward the next unexplored door (feedback #11)
     void UpdateNextArrows()
@@ -523,7 +503,7 @@ public class RoomDirector : MonoBehaviour
             case GState.Reward:
                 {
                     int n = RewardOptions.Count;
-                    if (n == 0) { SetState(afterReward); break; }
+                    if (n == 0) { CloseReward(); break; }
                     if (Choice1.WasPressedThisFrame()) RewardSel = 0;
                     if (Choice2.WasPressedThisFrame() && n > 1) RewardSel = 1;
                     if (Choice3.WasPressedThisFrame() && n > 2) RewardSel = 2;
@@ -534,12 +514,20 @@ public class RoomDirector : MonoBehaviour
                         RewardOption o = RewardOptions[RewardSel];
                         if (o.apply != null) o.apply();
                         ResumeFrame = Time.frameCount;          // this Space press must not also fire the ability
-                        SetState(afterReward);
+                        CloseReward();
                     }
                     break;
                 }
 
             case GState.Playing:
+                // testing keys (editor / development builds only): F6 = a brand new random run, F7 = the same run again,
+                // F8 = skip to the next stage
+                if (Debug.isDebugBuild && Hero != null)
+                {
+                    if (kb.f6Key.wasPressedThisFrame) { StartGame(); break; }
+                    if (kb.f7Key.wasPressedThisFrame) { StartGame(Seed); break; }
+                    if (kb.f8Key.wasPressedThisFrame && Stage < StageCount) { NextStage(); break; }
+                }
                 if (Pause.WasPressedThisFrame()) SetState(GState.Paused);
                 UpdateNextArrows();
                 RoomTime += Time.deltaTime;
@@ -600,7 +588,7 @@ public class RoomDirector : MonoBehaviour
         }
     }
 
-    void ClearWorld()
+    void ClearWorld(bool keepHero = false)
     {
         CancelInvoke();         // drop any reward / win that was still scheduled
         rewardPending = false;
@@ -615,17 +603,25 @@ public class RoomDirector : MonoBehaviour
         foreach (HomerunBall x in FindObjectsByType<HomerunBall>()) Destroy(x.gameObject);
         foreach (Fissure x in FindObjectsByType<Fissure>()) Destroy(x.gameObject);
         foreach (BombThrow x in FindObjectsByType<BombThrow>()) Destroy(x.gameObject);
-        if (Hero != null) Destroy(Hero.gameObject);
-        Hero = null;
+        if (!keepHero)
+        {
+            if (Hero != null) Destroy(Hero.gameObject);
+            Hero = null;
+        }
         if (chestObj != null) Destroy(chestObj);
         chestObj = null;
         foreach (SpriteRenderer sr in nextArrows) sr.enabled = false;
         HudView.ClearFloats();
     }
 
-    void StartGame()
+    // seed 0 = roll a new random run, anything else replays that run (all of its stages)
+    void StartGame(int seed = 0)
     {
         ClearWorld();
+        Seed = seed != 0 ? seed : NewSeed();
+        Stage = 1;
+        advanceAfterReward = false;
+        GenerateAndBuild();
 
         GameObject h = new GameObject("Hero");
         Hero = h.AddComponent<HeroController>();
@@ -633,7 +629,23 @@ public class RoomDirector : MonoBehaviour
         Hero.Setup(c, c.weapons[SelectedWeapon]);
         EarnedWeapon = null;
 
-        // fresh map: every room unexplored, doors open, hero in the first room
+        BeginStage();
+    }
+
+    // the stage boss is down: a new dungeon, same hero (weapons, elements and health carry over)
+    void NextStage()
+    {
+        ClearWorld(true);
+        Stage++;
+        advanceAfterReward = false;
+        GenerateAndBuild();
+        BeginStage();
+        HudView.Float(Hero.transform.position + Vector3.up * 1.8f, "STAGE " + Stage, new Color(1f, 0.85f, 0.3f));
+    }
+
+    // fresh map: every room unexplored, doors open, hero in the first room
+    void BeginStage()
+    {
         foreach (RoomRuntime r in runtime)
         {
             r.status = RoomState.Unvisited;
@@ -663,7 +675,10 @@ public class RoomDirector : MonoBehaviour
         SetDoor(false);                                  // fight on: lock every door of this room
     }
 
-    // enemies appear anywhere in the room, at least 7 units from the hero (the boss always starts right of centre)
+    // enemies appear anywhere in the room, at least 7 units from the hero and never right next to a door
+    // (the boss starts on the far side of the room from the door you came in by)
+    const float DoorClearance = 4.5f;
+
     void SpawnFoes(RoomDef def)
     {
         foreach (FoeType t in def.foes)
@@ -675,14 +690,29 @@ public class RoomDirector : MonoBehaviour
                 p = new Vector2(Random.Range(Center.x - RoomW / 2f + 2f, Center.x + RoomW / 2f - 2f),
                                 Random.Range(Center.y - RoomH / 2f + 1.5f, Center.y + RoomH / 2f - 1.5f));
                 tries++;
-            } while (Vector2.Distance(p, Hero.transform.position) < 7f && tries < 40);
+            } while ((Vector2.Distance(p, Hero.transform.position) < 7f || NearDoor(p)) && tries < 60);
+            if (NearDoor(p)) p = Center + new Vector2(Random.Range(-2f, 2f), Random.Range(-2f, 2f));     // (very unlikely) no good spot found
 
-            if (t == FoeType.Boss) p = new Vector2(Center.x + 4f, Center.y);
+            if (t == FoeType.Boss) p = BossSpot();
 
             GameObject go = new GameObject(t.ToString());
             go.transform.position = p;
             go.AddComponent<FoeController>().Setup(t, Hero);
         }
+    }
+
+    bool NearDoor(Vector2 p)
+    {
+        foreach (DoorRuntime d in runtime[RoomIndex].doors)
+            if (Vector2.Distance(p, d.position) < DoorClearance) return true;
+        return false;
+    }
+
+    // the boss room has one door: the boss waits on the opposite side of the room
+    Vector2 BossSpot()
+    {
+        List<DoorRuntime> doors = runtime[RoomIndex].doors;
+        return doors.Count > 0 ? Center - doors[0].outward * 4f : Center + new Vector2(4f, 0f);
     }
 
     // which room is the hero standing inside (a little past the doorway)? -1 = in a corridor
@@ -835,6 +865,13 @@ public class RoomDirector : MonoBehaviour
     }
 
     // ---------------------------------------------------------------- rewards
+    // the reward screen is done (picked, or there was nothing to pick)
+    void CloseReward()
+    {
+        SetState(afterReward);
+        if (advanceAfterReward) { advanceAfterReward = false; NextStage(); }
+    }
+
     void OfferReward(string title, string sub, List<RewardOption> options, GState after)
     {
         RewardTitle = title;
@@ -857,7 +894,7 @@ public class RoomDirector : MonoBehaviour
         WeaponDef wd = w.Def;
         List<RewardOption> opts = new List<RewardOption>();
 
-        if (RoomIndex == 0)
+        if (Stage == 1 && RoomIndex == 0)          // the tutorial room teaches an ACTION; every other room gives an ELEMENT (until you own them all)
         {
             for (int i = 1; i < wd.actions.Length; i++)
             {
@@ -899,10 +936,11 @@ public class RoomDirector : MonoBehaviour
         }
     }
 
-    // stage boss -> pick a SECONDARY weapon from the class's other weapons
+    // stage boss -> pick a SECONDARY weapon from the class's other weapons (then the next stage, or the win screen after the last one)
     void BossCleared()
     {
         if (State != GState.Playing || Hero == null) return;
+        bool lastStage = Stage >= StageCount;
 
         List<RewardOption> opts = new List<RewardOption>();
         foreach (int id in Hero.Character.weapons)
@@ -917,8 +955,22 @@ public class RoomDirector : MonoBehaviour
                 apply = () => { Hero.AddWeapon(wid); EarnedWeapon = wd.name; }
             });
         }
-        OfferReward("STAGE CLEARED  -  CHOOSE A SECONDARY WEAPON",
-                    "Switch weapons with " + HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys() + ". It starts with its default action.", opts, GState.Win);
+        if (opts.Count == 0 && !lastStage)       // every weapon owned already: a placeholder boss reward (Devaun: swap for the real ones)
+        {
+            opts.Add(new RewardOption { title = "Full Heal", desc = "Restores all of your health.", apply = () => Hero.Heal(Hero.maxHp) });
+            opts.Add(new RewardOption { title = "Vitality Charm", desc = "+20 max health for the rest of the run, and heals 20.", apply = () => { Hero.maxHp += 20f; Hero.Heal(20f); } });
+        }
+
+        string title = lastStage ? "STAGE CLEARED  -  CHOOSE A SECONDARY WEAPON" : "STAGE " + Stage + " CLEARED  -  CHOOSE A REWARD";
+        string sub = opts.Count > 0 && opts[0].title == "Full Heal"
+            ? "Stage " + (Stage + 1) + " is next."
+            : "Switch weapons with " + HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys() + ". It starts with its default action.";
+        OfferReward(title, sub, opts, lastStage ? GState.Win : GState.Playing);
+        if (!lastStage)
+        {
+            if (State == GState.Reward) advanceAfterReward = true;     // start the next stage once the reward is picked
+            else NextStage();                                          // (nothing to pick)
+        }
     }
 
     static string AttrList(FunctionDef f)
