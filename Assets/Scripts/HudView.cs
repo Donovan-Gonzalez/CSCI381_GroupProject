@@ -449,7 +449,8 @@ public class HudView : MonoBehaviour
     void DrawTopBar(RoomDirector rd)
     {
         Fill(new Rect(0f, 0f, vw, 40f), PanelBg);
-        Txt(new Rect(16f, 8f, 420f, 24f), rd.Rooms[rd.RoomIndex].name, 18, Color.white, TextAnchor.MiddleLeft, true, false);
+        bool tutorial = rd.Stage == 1 && rd.RoomIndex == 0;       // the fixed first room of a run
+        Txt(new Rect(16f, 8f, 420f, 24f), rd.Rooms[rd.RoomIndex].name + (tutorial ? "   <color=#ffd84a>TUTORIAL</color>" : ""), 18, Color.white, TextAnchor.MiddleLeft, true, false);
 
 
         Txt(new Rect(vw - 276f, 4f, 260f, 20f), "Enemies left: " + rd.Remaining, 16, Color.white, TextAnchor.MiddleRight, true, false);
@@ -457,6 +458,8 @@ public class HudView : MonoBehaviour
 
         if (rd.DoorOpen && RoomDirector.State == GState.Playing)
             Txt(new Rect(0f, 44f, vw, 24f), "DOOR UNLOCKED  -  follow the green arrows (side rooms and cleared rooms are open too)", 16, new Color(0.5f, 1f, 0.6f), TextAnchor.MiddleCenter, true, false);
+        else if (tutorial && !rd.DoorOpen && RoomDirector.State == GState.Playing)
+            Txt(new Rect(0f, 44f, vw, 24f), "Defeat all enemies to unlock the doors", 16, Gold, TextAnchor.MiddleCenter, true, false);
 
         DrawMiniMap(rd);
     }
@@ -677,10 +680,10 @@ public class HudView : MonoBehaviour
         Fill(new Rect(0f, 0f, vw, 720f), new Color(0f, 0f, 0f, 0.8f));
         if (won)
         {
-            Txt(new Rect(0f, 180f, vw, 70f), "STAGE 1 CLEAR!", 58, Gold, TextAnchor.MiddleCenter, true, false);
-            Txt(new Rect(0f, 260f, vw, 30f), "The Warden is defeated and the rooms are clear.", 20, Color.white, TextAnchor.MiddleCenter, false, false);
+            Txt(new Rect(0f, 180f, vw, 70f), "RUN COMPLETE!", 58, Gold, TextAnchor.MiddleCenter, true, false);
+            Txt(new Rect(0f, 260f, vw, 30f), "You beat all " + RoomDirector.StageCount + " stages. The final boss is defeated!", 20, Color.white, TextAnchor.MiddleCenter, false, false);
             if (!string.IsNullOrEmpty(rd.EarnedWeapon))
-                Txt(new Rect(0f, 294f, vw, 30f), "Secondary weapon earned: <b>" + rd.EarnedWeapon + "</b>  (Stage 2 would start here in the full game)", 18, Dim, TextAnchor.MiddleCenter, false, false);
+                Txt(new Rect(0f, 294f, vw, 30f), "Secondary weapon earned: <b>" + rd.EarnedWeapon + "</b>", 18, Dim, TextAnchor.MiddleCenter, false, false);
         }
         else
         {

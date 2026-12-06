@@ -264,10 +264,15 @@ public class HeroController : MonoBehaviour
         return false;
     }
 
+    // a new weapon starts with its default action, but keeps every element you have earned so far
     public void AddWeapon(int id)
     {
         if (HasWeapon(id)) return;
-        Weapons.Add(new OwnedWeapon { id = id });
+        OwnedWeapon added = new OwnedWeapon { id = id };
+        foreach (OwnedWeapon w in Weapons)
+            foreach (int e in w.elements)
+                if (!added.elements.Contains(e)) added.elements.Add(e);
+        Weapons.Add(added);
     }
 
     public void SetAction(int weaponSlot, int action)
@@ -275,12 +280,13 @@ public class HeroController : MonoBehaviour
         Weapons[weaponSlot].action = action;
     }
 
+    // an element is shared by ALL your weapons; it is equipped right away on the weapon in weaponSlot so the player sees it
     public void AddElement(int weaponSlot, int element)
     {
+        foreach (OwnedWeapon o in Weapons)
+            if (!o.elements.Contains(element)) o.elements.Add(element);
         OwnedWeapon w = Weapons[weaponSlot];
-        if (w.elements.Contains(element)) return;
-        w.elements.Add(element);
-        w.elementSlot = w.elements.Count;      // equip the new element right away so the player sees it
+        w.elementSlot = w.elements.IndexOf(element) + 1;
     }
 
     // ---------------- main loop ----------------

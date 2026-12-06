@@ -941,6 +941,7 @@ public class RoomDirector : MonoBehaviour
     {
         if (State != GState.Playing || Hero == null) return;
         bool lastStage = Stage >= StageCount;
+        EarnedWeapon = null;                     // (the win screen only mentions a weapon from THIS boss)
 
         List<RewardOption> opts = new List<RewardOption>();
         foreach (int id in Hero.Character.weapons)
@@ -964,7 +965,7 @@ public class RoomDirector : MonoBehaviour
         string title = lastStage ? "STAGE CLEARED  -  CHOOSE A SECONDARY WEAPON" : "STAGE " + Stage + " CLEARED  -  CHOOSE A REWARD";
         string sub = opts.Count > 0 && opts[0].title == "Full Heal"
             ? "Stage " + (Stage + 1) + " is next."
-            : "Switch weapons with " + HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys() + ". It starts with its default action.";
+            : "Switch weapons with " + HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys() + ". It starts with its default action and keeps your elements.";
         OfferReward(title, sub, opts, lastStage ? GState.Win : GState.Playing);
         if (!lastStage)
         {
