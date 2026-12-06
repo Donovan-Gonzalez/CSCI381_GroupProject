@@ -550,7 +550,7 @@ public class HudView : MonoBehaviour
     void DrawTitle(RoomDirector rd)
     {
         Fill(new Rect(0f, 0f, vw, 720f), new Color(0.05f, 0.05f, 0.08f, 1f));
-        Txt(new Rect(0f, 18f, vw, 52f), "SUPERHERO ROOMS", 42, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 18f, vw, 52f), "WARDEN'S KEEP", 42, Color.white, TextAnchor.MiddleCenter, true, false);
 
         if (RoomDirector.State == GState.WeaponPick) { DrawWeaponPick(rd); return; }
 
