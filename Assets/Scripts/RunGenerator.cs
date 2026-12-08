@@ -40,6 +40,8 @@ public static class RunGenerator
         new EnemyEntry(FoeType.Brute,    2,   false,  1, "BRUTES resist SLASH but are weak to PUNCTURE."),
         new EnemyEntry(FoeType.Archer,   3,   true,   1, "ARCHERS shrug off PUNCTURE but burn easily. A yellow line shows where the next arrow flies - step out of it!"),
         new EnemyEntry(FoeType.Mage,     4,   true,   2, "MAGES resist FIRE but crumple to SLASH. A glowing circle = a big orb is coming: hit them UP CLOSE to interrupt it! Press {elementKeys} to switch element."),
+        new EnemyEntry(FoeType.SkeletonSwarm, 4, false, 1, "SKELETON SWARMS resist PUNCTURE and are weak to IMPACT. Hit the group with a hammer!"),
+        new EnemyEntry(FoeType.Charger,  4,   false,  2, "CHARGERS resist IMPACT and are weak to FROZEN. Dodge the flashing charge and attack while they're stunned against a wall!"),
     };
 
     // ================================================================ TUNING
@@ -307,7 +309,7 @@ public static class RunGenerator
         return BudgetBase + BudgetPerDepth * depth + rng.Next(2);
     }
 
-    // picks enemies until the budget is spent: mixed types, max MaxRanged ranged, max maxFoes in total
+    // Picks encounters until the budget is spent. A swarm uses one slot and expands after selection.
     static FoeType[] PickFoes(System.Random rng, int stage, int depth, int budget, int maxFoes)
     {
         List<EnemyEntry> eligible = new List<EnemyEntry>();
@@ -328,7 +330,7 @@ public static class RunGenerator
                     if (e.cost > left) continue;
                     if (e.ranged && ranged >= MaxRanged) continue;
                     int already = picked.FindAll(t => t == e.type).Count;
-                    if (already >= MaxSameType) continue;
+                    if (already >= (e.type == FoeType.SkeletonSwarm ? 1 : MaxSameType)) continue;
                     options.Add(e);
                     weights.Add(1.0 / (1 + already));       // the more of a type already in the room, the less likely another one is
                 }
@@ -350,6 +352,12 @@ public static class RunGenerator
             if (picked.Count >= 2 && Distinct(picked) >= Mathf.Min(2, eligible.Count)) break;   // good: mixed types
         }
         if (best.Count == 0) best.Add(eligible[0].type);
+        if (best.Contains(FoeType.SkeletonSwarm))
+        {
+            int extraSkeletons = rng.Next(3, 6); // four to six total, including the original entry
+            int swarmIndex = best.IndexOf(FoeType.SkeletonSwarm);
+            for (int i = 0; i < extraSkeletons; i++) best.Insert(swarmIndex, FoeType.SkeletonSwarm);
+        }
         return best.ToArray();
     }
 

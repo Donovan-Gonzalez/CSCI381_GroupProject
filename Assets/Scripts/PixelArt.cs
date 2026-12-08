@@ -92,6 +92,8 @@ public static class PixelArt
             case FoeType.Brute: return Dress(body, Actor.OrcWarrior, 1.4f, true);
             case FoeType.Archer: return Dress(body, Actor.OrcRogue, 1.0f, true);
             case FoeType.Mage: return Dress(body, Actor.OrcShaman, 1.0f, true);
+            case FoeType.SkeletonSwarm: return Dress(body, Actor.SkeletonWarrior, 0.72f, true);
+            case FoeType.Charger: return Dress(body, Actor.OrcWarrior, 1.6f, true);
             default: return Dress(body, Actor.SkeletonWarrior, 2.6f, true);      // The Warden
         }
     }

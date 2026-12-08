@@ -688,32 +688,63 @@ public class RoomDirector : MonoBehaviour
     // (the boss starts on the far side of the room from the door you came in by)
     const float DoorClearance = 4.5f;
 
+    public bool IsDungeonWall(Collider2D collider)
+    {
+        return geometryRoot != null && collider.transform.IsChildOf(geometryRoot);
+    }
+
     void SpawnFoes(RoomDef def)
     {
-        foreach (FoeType t in def.foes)
+        const float swarmRadius = 0.8f;
+        for (int i = 0; i < def.foes.Length; i++)
         {
-            Vector2 p;
-            int tries = 0;
-            do
+            FoeType type = def.foes[i];
+            if (type != FoeType.SkeletonSwarm)
             {
-                p = new Vector2(Random.Range(Center.x - RoomW / 2f + 2f, Center.x + RoomW / 2f - 2f),
-                                Random.Range(Center.y - RoomH / 2f + 1.5f, Center.y + RoomH / 2f - 1.5f));
-                tries++;
-            } while ((Vector2.Distance(p, Hero.transform.position) < 7f || NearDoor(p)) && tries < 60);
-            if (NearDoor(p)) p = Center + new Vector2(Random.Range(-2f, 2f), Random.Range(-2f, 2f));     // (very unlikely) no good spot found
+                SpawnFoe(type, type == FoeType.Boss ? BossSpot() : FoeSpawnPoint(0f));
+                continue;
+            }
 
-            if (t == FoeType.Boss) p = BossSpot();
-
-            GameObject go = new GameObject(t.ToString());
-            go.transform.position = p;
-            go.AddComponent<FoeController>().Setup(t, Hero);
+            // RunGenerator puts all members of a swarm next to each other in the encounter list.
+            int first = i;
+            while (i + 1 < def.foes.Length && def.foes[i + 1] == type) i++;
+            int count = i - first + 1;
+            Vector2 center = FoeSpawnPoint(swarmRadius);
+            float rotation = Random.Range(0f, 2f * Mathf.PI);
+            for (int member = 0; member < count; member++)
+            {
+                float angle = rotation + member * (2f * Mathf.PI / count);
+                Vector2 offset = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * swarmRadius;
+                SpawnFoe(type, center + offset);
+            }
         }
     }
 
-    bool NearDoor(Vector2 p)
+    Vector2 FoeSpawnPoint(float padding)
+    {
+        Vector2 p;
+        int tries = 0;
+        do
+        {
+            p = new Vector2(Random.Range(Center.x - RoomW / 2f + 2f, Center.x + RoomW / 2f - 2f),
+                            Random.Range(Center.y - RoomH / 2f + 1.5f, Center.y + RoomH / 2f - 1.5f));
+            tries++;
+        } while ((Vector2.Distance(p, Hero.transform.position) < 7f + padding || NearDoor(p, padding)) && tries < 60);
+        if (NearDoor(p, padding)) p = Center + new Vector2(Random.Range(-2f, 2f), Random.Range(-2f, 2f));
+        return p;
+    }
+
+    void SpawnFoe(FoeType type, Vector2 position)
+    {
+        GameObject go = new GameObject(type.ToString());
+        go.transform.position = position;
+        go.AddComponent<FoeController>().Setup(type, Hero);
+    }
+
+    bool NearDoor(Vector2 p, float padding)
     {
         foreach (DoorRuntime d in runtime[RoomIndex].doors)
-            if (Vector2.Distance(p, d.position) < DoorClearance) return true;
+            if (Vector2.Distance(p, d.position) < DoorClearance + padding) return true;
         return false;
     }
 
