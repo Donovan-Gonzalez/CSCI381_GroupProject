@@ -72,6 +72,8 @@ public class RoomDirector : MonoBehaviour
     public int Stage { get; private set; } = 1;         // which stage you are in (1..StageCount)
     public const int StageCount = 4;                    // beat the boss of the last stage to win the run
     bool advanceAfterReward;                            // the reward on screen is a stage-boss reward: start the next stage when it closes
+    bool stageActionDone;                               // this stage's first room reward (an ACTION) has been given
+    readonly HashSet<int> actionPicked = new HashSet<int>();   // weapons (ids) whose action was already chosen this run
 
     public int RoomIndex { get; private set; }
     public int Remaining { get; private set; }
@@ -596,12 +598,17 @@ public class RoomDirector : MonoBehaviour
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
         foreach (Blast bl in FindObjectsByType<Blast>()) Destroy(bl.gameObject);
+        foreach (VoidOrb x in FindObjectsByType<VoidOrb>()) Destroy(x.gameObject);
+        foreach (Hail x in FindObjectsByType<Hail>()) Destroy(x.gameObject);
         foreach (ShockRing x in FindObjectsByType<ShockRing>()) Destroy(x.gameObject);
         foreach (RockPillar x in FindObjectsByType<RockPillar>()) Destroy(x.gameObject);
         foreach (BomberShadow x in FindObjectsByType<BomberShadow>()) Destroy(x.gameObject);
         foreach (SpiritGhost x in FindObjectsByType<SpiritGhost>()) Destroy(x.gameObject);
         foreach (HomerunBall x in FindObjectsByType<HomerunBall>()) Destroy(x.gameObject);
         foreach (Fissure x in FindObjectsByType<Fissure>()) Destroy(x.gameObject);
+        PoisonPool.ClearAll();
+        BlackHole.ClearAll();
+        ElementProcs.Reset();
         foreach (BombThrow x in FindObjectsByType<BombThrow>()) Destroy(x.gameObject);
         if (!keepHero)
         {
@@ -621,6 +628,7 @@ public class RoomDirector : MonoBehaviour
         Seed = seed != 0 ? seed : NewSeed();
         Stage = 1;
         advanceAfterReward = false;
+        actionPicked.Clear();
         GenerateAndBuild();
 
         GameObject h = new GameObject("Hero");
@@ -646,6 +654,7 @@ public class RoomDirector : MonoBehaviour
     // fresh map: every room unexplored, doors open, hero in the first room
     void BeginStage()
     {
+        stageActionDone = false;
         foreach (RoomRuntime r in runtime)
         {
             r.status = RoomState.Unvisited;
@@ -894,8 +903,18 @@ public class RoomDirector : MonoBehaviour
         WeaponDef wd = w.Def;
         List<RewardOption> opts = new List<RewardOption>();
 
-        if (Stage == 1 && RoomIndex == 0)          // the tutorial room teaches an ACTION; every other room gives an ELEMENT (until you own them all)
+        // the first room cleared in each stage teaches an ACTION to a weapon that hasn't picked one yet (stage 1: the
+        // primary weapon, later stages: the weapon the last boss gave); every other room gives an ELEMENT
+        int slot = -1;
+        if (!stageActionDone)
+            for (int i = Hero.Weapons.Count - 1; i >= 0 && slot < 0; i--)
+                if (!actionPicked.Contains(Hero.Weapons[i].id) && Hero.Weapons[i].Def.actions.Length > 1) slot = i;
+        if (slot >= 0)
         {
+            stageActionDone = true;
+            int ws = slot;
+            wd = Hero.Weapons[ws].Def;
+            actionPicked.Add(Hero.Weapons[ws].id);
             for (int i = 1; i < wd.actions.Length; i++)
             {
                 int a = i;      // copy for the closure
@@ -904,7 +923,7 @@ public class RoomDirector : MonoBehaviour
                 {
                     title = f.name,
                     desc = f.desc + "\n" + CombatData.StatLine(f) + "\n" + AttrList(f),
-                    apply = () => Hero.SetAction(0, a)
+                    apply = () => Hero.SetAction(ws, a)
                 });
             }
             FunctionDef d = wd.actions[0];
@@ -919,9 +938,13 @@ public class RoomDirector : MonoBehaviour
         }
         else
         {
-            for (int e = 0; e < CombatData.ElementNames.Length; e++)
+            // up to 3 elements you don't have yet, in random order
+            List<int> pool = new List<int>();
+            for (int e = 0; e < CombatData.ElementNames.Length; e++) if (!w.elements.Contains(e)) pool.Add(e);
+            for (int i = pool.Count - 1; i > 0; i--) { int j = Random.Range(0, i + 1); int tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp; }
+            if (pool.Count > 3) pool.RemoveRange(3, pool.Count - 3);
+            foreach (int e in pool)
             {
-                if (w.elements.Contains(e)) continue;
                 int el = e;
                 FunctionDef f = CombatData.Resolve(w.id, w.action, el);
                 opts.Add(new RewardOption

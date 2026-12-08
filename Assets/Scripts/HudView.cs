@@ -316,14 +316,26 @@ public class HudView : MonoBehaviour
         }
         else
         {
-            Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [" + HeroController.Ability.Keys() + "]  Surge", 13, Color.white, TextAnchor.MiddleLeft, true, false);
+            // Ember: Roll on the ability key, Rapid Fire on E
+            Color ok = new Color(0.5f, 1f, 0.6f);
+            bool rollReady = h.RollCooldown <= 0f;
+            Txt(new Rect(130f, 574f, 206f, 18f), "ABILITY  [" + HeroController.Ability.Keys() + "]  Roll", 13, Color.white, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(270f, 574f, 66f, 18f), rollReady ? "READY" : h.RollCooldown.ToString("0.0") + "s", 12, rollReady ? ok : Dim, TextAnchor.MiddleRight, true, false);
             string status;
             Color sc;
             if (h.SurgeLeft > 0f) { status = "ACTIVE  " + h.SurgeLeft.ToString("0.0") + "s"; sc = Gold; }
-            else if (h.SurgeCooldown > 0f) { status = "Recharging  " + Mathf.CeilToInt(h.SurgeCooldown) + "s"; sc = Dim; }
-            else { status = "READY"; sc = new Color(0.5f, 1f, 0.6f); }
-            Txt(new Rect(130f, 598f, 206f, 18f), status, 13, sc, TextAnchor.MiddleLeft, true, false);
-            Txt(new Rect(130f, 616f, 206f, 18f), "Much faster attacks for 4s", 11, Dim, TextAnchor.MiddleLeft, false, false);
+            else if (h.SurgeCooldown > 0f) { status = Mathf.CeilToInt(h.SurgeCooldown) + "s"; sc = Dim; }
+            else { status = "READY"; sc = ok; }
+            Txt(new Rect(130f, 596f, 206f, 18f), "[" + HeroController.Special.Keys() + "]  Rapid Fire", 13, Color.white, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(250f, 596f, 86f, 18f), status, 12, sc, TextAnchor.MiddleRight, true, false);
+            string note = "Rapid Fire: much faster attacks for 4s";
+            Color nc = Dim;
+            if (h.Equipped.id == CombatData.Dagger && h.Equipped.Resolve().attrs.Contains(Attr.Void))
+            {
+                note = h.VoidMark ? "VOID MARK ready - roll to warp" : "Void Mark  " + h.VoidHits + "/" + HeroController.VoidHitsNeeded + " dagger hits";
+                nc = h.VoidMark ? CombatData.AttrColor(Attr.Void) : Dim;
+            }
+            Txt(new Rect(130f, 618f, 206f, 18f), note, 11, nc, TextAnchor.MiddleLeft, false, false);
         }
 
         Txt(new Rect(16f, 650f, 326f, 60f),
@@ -533,9 +545,9 @@ public class HudView : MonoBehaviour
             { HeroController.Move.Keys(), "Move  (that's all your left hand does, plus " + HeroController.Ability.Keys() + ")" },
             { "(automatic)", "Attacks fire on their own at the nearest enemy in range" },
             { HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys(), "Switch weapon  (primary / secondary)" },
-            { HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys(), "Switch element  (none / Ignite / Chill)" },
-            { HeroController.Ability.Keys(), "Character ability  (Vanguard: Dash, Ember: Surge, Sorcerer: Blink)" },
-            { HeroController.Special.Keys(), "Special  (Soul Banner: Soul Burst / Hammer Homerun: charge the hammer)" },
+            { HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys(), "Switch element  (none / the ones you have earned)" },
+            { HeroController.Ability.Keys(), "Character ability  (Vanguard: Dash, Ember: Roll, Sorcerer: Blink)" },
+            { HeroController.Special.Keys(), "Special  (Ember: Rapid Fire / Soul Banner: Soul Burst / Homerun: charge)" },
             { RoomDirector.Pause.Keys(), "Pause" }
         };
 

@@ -3,7 +3,7 @@ using UnityEngine;
 
 // Small pixel sprites drawn in code (no image files): held weapons that the art atlas doesn't have
 // (sword, axe, dagger, bow, hammer, bomb, radio), the thrown axe / dagger, the Homerun meteor,
-// and the Soul Banner ghosts (wailing ghost, flaming skull, ice wraith).
+// the Soul Banner ghosts (wailing ghost, flaming skull, ice wraith) and the Black Hole bone hands.
 // Each picture is a text grid: one character = one pixel, '.' = transparent. 16 pixels = 1 world unit.
 // Generated from a preview script; edit the grids here directly if you want to tweak a picture.
 public static class PixelDraw
@@ -39,6 +39,11 @@ public static class PixelDraw
         { 'z', new Color32(44, 44, 56, 255) },
         { 'T', new Color32(200, 124, 72, 255) },
         { 'h', new Color32(244, 196, 116, 255) },
+        { 'X', new Color32(240, 236, 220, 255) },
+        { 'Y', new Color32(176, 168, 150, 255) },
+        { 'Z', new Color32(30, 10, 45, 255) },
+        { 'H', new Color32(90, 40, 150, 255) },
+        { 'F', new Color32(170, 110, 240, 255) },
         { 'l', new Color32(150, 226, 118, 255) },
         { 'L', new Color32(78, 148, 70, 255) },
         { 'x', new Color32(255, 70, 60, 255) },
@@ -528,6 +533,46 @@ public static class PixelDraw
             "....knnzzzzk....",
             ".....kkzzkk.....",
             ".......kk.......",
+        } },
+        { "hand_0", new[] {
+            "...X.X.X.X......",
+            "..kYkYkYkYk.....",
+            "..kXkXkXkXk.....",
+            "..kXkXkXkXk.X...",
+            "..kYkYkYkYkkYk..",
+            "..kXkXkXkXkXk...",
+            "..kXkXkXkXkXk...",
+            "..kXXXXXXXXXk...",
+            "..kXkXkXkXkXk...",
+            "..kXkXkXkXkXk...",
+            "...kXXXXXXXk....",
+            "....kXYXYXk.....",
+            "....kYXYXYk.....",
+            "..HHHkXYXkHHH...",
+            ".HFFFFkXkFFFFH..",
+            "HFFZZZZZZZZZFFHH",
+            ".HZZZZZZZZZZZZH.",
+            "..HHHHHHHHHHHH..",
+        } },
+        { "hand_1", new[] {
+            "................",
+            "..kk.kk.kk.kk...",
+            "..kXYkXYkXYkXk..",
+            "...kXkkXkkXkkYk.",
+            "..kYkYkYkYkkXk..",
+            "..kXkXkXkXkXk...",
+            "..kXkXkXkXkXk...",
+            "..kXXXXXXXXXk...",
+            "..kXkXkXkXkXk...",
+            "..kXkXkXkXkXk...",
+            "...kXXXXXXXk....",
+            "....kXYXYXk.....",
+            "....kYXYXYk.....",
+            "..HHHkXYXkHHH...",
+            ".HFFFFkXkFFFFH..",
+            "HFFZZZZZZZZZFFHH",
+            ".HZZZZZZZZZZZZH.",
+            "..HHHHHHHHHHHH..",
         } },
     };
 }

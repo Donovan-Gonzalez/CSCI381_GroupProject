@@ -31,6 +31,10 @@ public class FoeController : MonoBehaviour
 
     float speed;
     float slowT, contactCd, shootT, windupT, flash, invuln;
+    float poisonT;                  // standing in a toxic pool: a little slower
+    float critFxCd;                 // throttles the weak-spot flash
+    SpriteRenderer burnArt, curseArt, stunArt;    // animated status effects on the enemy (pixfang sheets)
+    [System.NonSerialized] public float shockCd;     // Shock element: this enemy just sent a lightning jump
     float burnT, burnTick;          // Fire element: damage over time
     float burnMult = 1f;            // weak burns (passed on by a Fire Curse) only do part of the damage
     float strafeDir = 1f;
@@ -54,6 +58,11 @@ public class FoeController : MonoBehaviour
     BeamFx linkFx;                  // pixel chain (null = old flat line)
     BeamStyle linkStyle = BeamStyle.Arcane;
     float linkDps, linkTick;        // damage over time while chained
+    // the element the chain carries: Fire = everyone on it burns, Ice = everyone on it is slowed, Shock = a jolt runs
+    // along the chain, Void = the chain drags them together, Poison = when one dies the chain grabs another enemy nearby
+    Attr linkElem; bool linkHasElem;
+    float linkFxT, linkJoltT;
+    const float LinkJoltGap = 0.8f, LinkJolt = 5f, LinkDrag = 1f;
 
     // control effects from the hero's weapons
     float stunT;                    // can't move or attack (hammer, rock spike, ice Soul Drain)
@@ -82,7 +91,8 @@ public class FoeController : MonoBehaviour
     // multipliers per attribute: <1 = resists, >1 = weak. Index = (int)Attr
     public float[] Mods()
     {
-        float[] m = { 1f, 1f, 1f, 1f, 1f };      // one per Attr
+        float[] m = new float[CombatData.AttrCount];      // one per Attr
+        for (int i = 0; i < m.Length; i++) m[i] = 1f;
         switch (type)
         {
             case FoeType.Brute:
@@ -93,6 +103,7 @@ public class FoeController : MonoBehaviour
                 m[(int)Attr.Fire] = 0.4f; m[(int)Attr.Slash] = 2f; break;
             case FoeType.Boss:
                 m[(int)Attr.Slash] = 0.5f; m[(int)Attr.Puncture] = 0.5f; m[(int)Attr.Fire] = 0.5f; m[(int)Attr.Frozen] = 0.7f; m[(int)Attr.Impact] = 0.5f;
+                m[(int)Attr.Shock] = 0.6f; m[(int)Attr.Poison] = 0.6f; m[(int)Attr.Void] = 0.6f;
                 m[(int)BossWeak[phase]] = 2.2f;
                 break;
         }
@@ -201,6 +212,9 @@ public class FoeController : MonoBehaviour
 
         float dt = Time.deltaTime;
         if (slowT > 0f) slowT -= dt;
+        if (poisonT > 0f) poisonT -= dt;
+        if (critFxCd > 0f) critFxCd -= dt;
+        if (shockCd > 0f) shockCd -= dt;
         if (stunImmuneT > 0f) stunImmuneT -= dt;
         if (slowImmuneT > 0f) slowImmuneT -= dt;
         if (resistMsgT > 0f) resistMsgT -= dt;
@@ -345,7 +359,7 @@ public class FoeController : MonoBehaviour
             knockT -= dt;
             rb.linearVelocity = knockVel;
         }
-        else rb.linearVelocity = vel * (slowT > 0f ? 0.4f : 1f);
+        else rb.linearVelocity = vel * (slowT > 0f ? 0.4f : 1f) * (poisonT > 0f ? ElementProcs.PoolSlow : 1f);
 
         if (flash > 0f) bodySr.color = flashColor;
         else if (stunT > 0f) bodySr.color = frozenLook ? Color.Lerp(baseColor, new Color(0.6f, 0.9f, 1f), 0.75f)
@@ -353,7 +367,10 @@ public class FoeController : MonoBehaviour
         else if (fearT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(0.35f, 0.2f, 0.45f), 0.5f + 0.2f * Mathf.Sin(Time.time * 18f));
         else if (burnT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(1f, 0.5f, 0.2f), 0.45f + 0.15f * Mathf.Sin(Time.time * 20f));
         else if (slowT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(0.5f, 0.8f, 1f), 0.6f);
+        else if (poisonT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(0.5f, 0.95f, 0.35f), 0.45f);
         else bodySr.color = baseColor;
+
+        UpdateStatusArt();
 
         if (auraSr != null)
         {
@@ -394,6 +411,57 @@ public class FoeController : MonoBehaviour
     }
 
     // heavy melee hits push the enemy back a bit (the boss doesn't budge, brutes only half as far)
+    // flames while burning, a skull and purple smoke while cursed, stars while stunned (not for a freeze)
+    void UpdateStatusArt()
+    {
+        burnArt = StatusArt(burnArt, "burning", burnT > 0f, new Vector2(0f, -radius * 0.8f), radius * 2.2f, 12);
+        curseArt = StatusArt(curseArt, "cursed", curseT > 0f, new Vector2(0f, -radius * 0.8f), radius * 2.4f, 12);
+        if (stunT <= 0f) rootLook = false;
+        stunArt = StatusArt(stunArt, "stunned", stunT > 0f && !frozenLook && !rootLook, new Vector2(0f, radius + 0.3f), Mathf.Max(0.8f, radius * 2f), 13);
+    }
+
+    SpriteRenderer StatusArt(SpriteRenderer sr, string name, bool on, Vector2 offset, float size, int order)
+    {
+        if (!on) { if (sr != null) sr.enabled = false; return sr; }
+        if (sr == null) sr = ExtraFx.Play(name, transform.position, Vector2.one * size, 0f, order, true, transform);
+        if (sr == null) return null;
+        sr.enabled = true;
+        sr.transform.localPosition = offset;
+        return sr;
+    }
+
+    // Bone hands: held in place (a stun without the stars)
+    bool rootLook;
+    public void Root(float t)
+    {
+        Stun(t);
+        rootLook = stunT > 0f;
+    }
+
+    // Poison pool: slower while inside
+    public void Poison(float t) { if (!dead) poisonT = Mathf.Max(poisonT, t); }
+
+    // Black hole: drags this enemy toward a point (the boss only half as much, heavy brutes a bit less)
+    public void Pull(Vector2 center, float step)
+    {
+        if (dead) return;
+        if (type == FoeType.Boss) step *= 0.5f;
+        else if (type == FoeType.Brute) step *= 0.75f;
+        Vector2 p = rb.position, to = center - p;
+        float d = to.magnitude;
+        if (d < 0.15f) return;
+        rb.position = p + to / d * Mathf.Min(step, d - 0.1f);
+    }
+
+    // damage over time from a pool / area (no knockback, never triggers elements again)
+    public void TickDamage(float dmg, Attr attr, Color color)
+    {
+        if (dead || RoomDirector.State != GState.Playing || invuln > 0f) return;
+        float final = dmg * Mods()[(int)attr];
+        HudView.Float(transform.position + Vector3.up * (radius + 0.4f), Mathf.Max(1, Mathf.RoundToInt(final)).ToString(), color);
+        ApplyDamage(final);
+    }
+
     public void Knockback(Vector2 dir, float push)
     {
         if (dead || type == FoeType.Boss || dir.sqrMagnitude < 0.0001f) return;
@@ -561,17 +629,32 @@ public class FoeController : MonoBehaviour
         foreach (FoeController f in others) f.Damage(hit, attrs);
         sharingDamage = false;
 
-        BeamStyle style = BeamFx.StyleOf(attrs, false);
-        if (!center.dead) center.SetLink(g, center, time, dps, style);
-        foreach (FoeController f in others) if (!f.dead) f.SetLink(g, center, time, dps, style);
+        // the chain is the arcane ray (pixfang), colored by the element it carries
+        Color lc = CombatData.Arcane;
+        bool hasEl = false; Attr el = Attr.Slash;
+        for (int i = attrs.Count - 1; i >= 0; i--)
+        {
+            Attr a = attrs[i];
+            if (a == Attr.Fire || a == Attr.Frozen || a == Attr.Shock || a == Attr.Poison || a == Attr.Void) { lc = CombatData.AttrColor(a); el = a; hasEl = true; break; }
+        }
+        // no element: the arcane ray in its own bright colors; with one: the ray tinted by it
+        BeamStyle style = !hasEl && ExtraFx.Get("abeamc_body") != null ? BeamStyle.ArcaneRay
+                        : ExtraFx.Get("abeam_body") != null ? BeamStyle.TintRay : BeamFx.StyleOf(attrs, false);
+        if (!center.dead) center.SetLink(g, center, time, dps, style, lc, hasEl, el);
+        foreach (FoeController f in others) if (!f.dead) f.SetLink(g, center, time, dps, style, lc, hasEl, el);
 
         HudView.Float(c + Vector2.up * (center.radius + 0.9f), others.Count > 0 ? "LINKED x" + (Mathf.Min(others.Count, extra) + 1) : "LINKED",
                       CombatData.Arcane);
     }
 
-    void SetLink(int group, FoeController anchor, float time, float dps, BeamStyle style)
+    Color linkColor = CombatData.Arcane;
+
+    void SetLink(int group, FoeController anchor, float time, float dps, BeamStyle style, Color color, bool hasElem, Attr elem)
     {
         linkStyle = style;
+        linkColor = color;
+        linkHasElem = hasElem;
+        linkElem = elem;
         linkGroup = group;
         linkT = time;
         linkAnchor = anchor;
@@ -597,8 +680,11 @@ public class FoeController : MonoBehaviour
                 linkTick = 0.5f;
                 float tick = linkDps * 0.5f;
                 HudView.Float(transform.position + Vector3.up * (radius + 0.3f), Mathf.RoundToInt(tick).ToString(), CombatData.Arcane);
+                if (linkHasElem && linkElem == Attr.Fire) Ignite(0.6f);              // the burning chain sets them all alight
+                if (linkHasElem && linkElem == Attr.Frozen) Chill(0.6f, true);       // the icy chain slows them all
                 if (ApplyDamage(tick)) return true;      // bleeding doesn't spread to the others
             }
+            if (linkHasElem && LinkElementTick(dt)) return true;
         }
         if (linkLine == null && linkFx == null) return false;
 
@@ -607,7 +693,7 @@ public class FoeController : MonoBehaviour
         if (linkFx != null)
         {
             if (!show) { linkFx.Hide(); return false; }
-            linkFx.Show(transform.position, linkAnchor.transform.position, CombatData.Arcane, linkStyle, 0.3f, Mathf.Clamp01(linkT));
+            linkFx.Show(transform.position, linkAnchor.transform.position, linkColor, linkStyle, 0.3f, Mathf.Clamp01(linkT));
             return false;
         }
         linkLine.enabled = show;
@@ -621,6 +707,71 @@ public class FoeController : MonoBehaviour
         lc.a = (0.7f + 0.25f * Mathf.Sin(Time.time * 10f)) * Mathf.Clamp01(linkT);   // pulses; fades out in the last second
         linkLine.color = lc;
         return false;
+    }
+
+    // what the chain's element does every frame (returns true if this enemy died)
+    bool LinkElementTick(float dt)
+    {
+        bool anchorOk = linkAnchor != null && !linkAnchor.dead && linkAnchor != this && linkAnchor.linkGroup == linkGroup && linkAnchor.linkT > 0f;
+        Vector2 me = transform.position;
+        if (linkElem == Attr.Void && anchorOk)
+            Pull(linkAnchor.transform.position, LinkDrag * dt);                        // dragged toward the enemy the chain was cast on
+        if (linkElem == Attr.Shock && linkAnchor == this)
+        {
+            // the anchor sends a jolt down every chain now and then
+            linkJoltT -= dt;
+            if (linkJoltT <= 0f)
+            {
+                linkJoltT = LinkJoltGap;
+                foreach (FoeController f in new List<FoeController>(All))
+                {
+                    if (f == null || f == this || f.dead || f.linkT <= 0f || f.linkGroup != linkGroup) continue;
+                    Zap.Spawn(me, f.transform.position, ElementProcs.ShockColor);
+                    f.TickDamage(LinkJolt, Attr.Shock, ElementProcs.ShockColor);
+                }
+            }
+        }
+        // the chain's own particles (embers / frost / sparks / bubbles / motes) along it
+        if (!anchorOk) return dead;
+        linkFxT -= dt;
+        if (linkFxT > 0f) return dead;
+        linkFxT = 0.12f;
+        Vector2 at = Vector2.Lerp(me, linkAnchor.transform.position, Random.value);
+        switch (linkElem)
+        {
+            case Attr.Fire: PixelFx.Embers(at, 1, 0.15f); break;
+            case Attr.Frozen: PixelFx.Frost(at, 1, 0.1f); break;
+            case Attr.Shock: PixelFx.Dot(at, Random.insideUnitCircle * 2f, 0f, 0.15f, Color.white, new Color(1f, 0.95f, 0.45f, 0f), 0.09f, 0.02f); break;
+            case Attr.Poison: PixelFx.Dot(at, new Vector2(0f, 0.4f), 0.2f, 0.4f, new Color(0.75f, 1f, 0.45f, 0.9f), new Color(0.35f, 0.75f, 0.15f, 0f), 0.05f, 0.11f); break;
+            case Attr.Void: PixelFx.Dot(at, ((Vector2)(linkAnchor.transform.position - transform.position)).normalized * 1.2f, 0f, 0.4f,
+                                        ElementProcs.VoidColor, new Color(ElementProcs.VoidColor.r, ElementProcs.VoidColor.g, ElementProcs.VoidColor.b, 0f), 0.08f, 0.02f); break;
+        }
+        return dead;
+    }
+
+    // Poison chain: this linked enemy just died - the chain grabs the nearest unchained enemy around it for the time
+    // that's left. If it was the anchor, the newcomer becomes the anchor of the whole chain.
+    void PassLink()
+    {
+        if (linkT <= 0f || !linkHasElem || linkElem != Attr.Poison) return;
+        Vector2 p = transform.position;
+        FoeController best = null;
+        float bd = LinkRadius;
+        foreach (FoeController f in All)
+        {
+            if (f == null || f == this || f.dead || (f.linkT > 0f && f.linkGroup == linkGroup)) continue;
+            float d = Vector2.Distance(p, f.transform.position);
+            if (d < bd) { bd = d; best = f; }
+        }
+        if (best == null) return;
+        bool wasAnchor = linkAnchor == this;
+        FoeController anchor = wasAnchor ? best : linkAnchor;
+        best.SetLink(linkGroup, anchor, linkT, linkDps, linkStyle, linkColor, true, Attr.Poison);
+        if (wasAnchor)
+            foreach (FoeController f in All)
+                if (f != null && !f.dead && f.linkT > 0f && f.linkGroup == linkGroup) f.linkAnchor = best;
+        if (!BeamFx.Flash(p, best.transform.position, linkColor, linkStyle, 0.3f, 0.5f)) { }
+        HudView.Float(best.transform.position + Vector3.up * (best.radius + 0.6f), "LINKED", linkColor);
     }
 
     // every other enemy in this one's link group takes LinkShare of the damage (no attributes, can't chain)
@@ -684,7 +835,12 @@ public class FoeController : MonoBehaviour
         if (curseT > 0f) final *= 1f + (curseIce ? IceCurseBonus : CurseBonus);
         flash = 0.08f;
 
-        if (mult >= 1.9f) HudView.Float(above, "WEAK! " + Mathf.RoundToInt(final), new Color(1f, 0.85f, 0.2f));
+        if (mult >= 1.9f)
+        {
+            HudView.Float(above, "WEAK! " + Mathf.RoundToInt(final), new Color(1f, 0.85f, 0.2f));
+            if (critFxCd <= 0f && ExtraFx.Play("crit", transform.position, Vector2.one * Mathf.Max(1f, radius * 2.2f), 0f, 19, false) != null)
+                critFxCd = 0.3f;          // a weak-spot hit flashes (not more than ~3 times a second per enemy)
+        }
         else if (mult <= 0.5f) HudView.Float(above, "TOUGH " + Mathf.RoundToInt(final), new Color(0.7f, 0.7f, 0.75f));
         else HudView.Float(above, Mathf.RoundToInt(final).ToString(), Color.white);
 
@@ -700,6 +856,7 @@ public class FoeController : MonoBehaviour
         // element special effects
         if (attrs.Contains(Attr.Frozen)) Chill(CombatData.SlowTime, true);               // Frozen = slows the target (the boss resists repeats)
         if (attrs.Contains(Attr.Fire)) Ignite();   // Fire = burns
+        ElementProcs.OnHit(this, dmg, attrs);      // Shock / Poison / Void (ElementFx.cs)
 
         ShareLinkedDamage(final);
         ApplyDamage(final);
@@ -716,6 +873,7 @@ public class FoeController : MonoBehaviour
             dead = true;
             if (hero != null) hero.OnFoeKilled(this);       // Soul Banner: souls + ice thralls
             PassCurse();
+            PassLink();
             if (PixelFx.Available) PixelFx.DustPuff(transform.position, radius * 2.8f);
             else FadeSprite.Spawn(transform.position, Vector2.one * radius * 2.4f, new Color(baseColor.r, baseColor.g, baseColor.b, 0.7f), 0.35f, true);
             RoomDirector.Instance.FoeDied(this);
