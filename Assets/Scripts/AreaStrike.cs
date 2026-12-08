@@ -28,7 +28,10 @@ public class AreaStrike : MonoBehaviour
         a.pixel = false;
         a.rim.sprite = SpriteFactory.Circle;
         a.rim.transform.localScale = Vector3.one * (radius * 2f + 0.12f);
+        a.ring = ExtraFx.Play("firering", pos, Vector2.one * radius * 2f / 1.3f, 0f, 4, true, a.transform);
+        if (a.ring != null) a.rim.enabled = false;
     }
+    SpriteRenderer ring;
 
     public static AreaStrike Spawn(Vector2 pos, float radius, float duration, float tick, float damage, List<Attr> attrs, Color color)
     {
@@ -68,7 +71,11 @@ public class AreaStrike : MonoBehaviour
         rim.color = new Color(color.r, color.g, color.b, (pixel ? 0.7f + 0.3f * pulse : 0.3f + 0.35f * pulse) * k);
         marker.color = new Color(color.r * 0.25f, color.g * 0.25f, color.b * 0.25f, 0.5f * k);
 
-        if (burning)        // flames flicker up all over the scorched patch
+        if (burning && ring != null)        // the animated fire ring does the flames; it fades out at the end
+        {
+            Color rc = ring.color; rc.a = Mathf.Clamp01((duration - t) / 0.4f); ring.color = rc;
+        }
+        else if (burning)        // flames flicker up all over the scorched patch
         {
             streakT -= dt;
             if (streakT <= 0f)

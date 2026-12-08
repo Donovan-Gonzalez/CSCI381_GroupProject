@@ -99,6 +99,8 @@ public class HeroController : MonoBehaviour
     float ballRespawn;
     float batCd;                                  // close-range bat swing while the ball is out
     const float BatReach = 1.5f, BatDamage = 6f, BatCooldown = 0.6f, BatKnockback = 3f;
+    static readonly List<Attr> BatAttrs = new List<Attr> { Attr.Impact };
+    SpriteRenderer chargeArt;     // charged Homerun: a golden charge swirls on the hammer head
     public int HomerunCharge { get; private set; }        // bases spent with E; the next catch fires the special
     public bool HomerunCharged { get { return HomerunCharge > 0; } }
     public int HomerunCombo { get { return ball != null ? ball.Combo : 0; } }
@@ -129,6 +131,16 @@ public class HeroController : MonoBehaviour
     bool shieldBurns;                        // shield came from a Fire Soul Drain: attackers that hit it are set on fire
     bool drainingThisFrame;
     SpriteRenderer bubble, bubbleRim;        // the shield drawn around the hero
+    SpriteRenderer shieldArt, drainArt;      // pixfang: divine shield bubble, soul-drain stream
+    bool shieldArtTried, drainArtTried;
+
+    // the color an element paints effects with (white = keep the art's own color)
+    static Color ElementTint(FunctionDef f)
+    {
+        if (f.element < 0) return Color.white;
+        Color c = CombatData.AttrColor(CombatData.ElementAttrs[f.element]);
+        return Color.Lerp(c, Color.white, 0.25f);
+    }
     float bubbleFlash;
     FoeController drainTarget;
     public float WailCooldown { get; private set; }  // Soul Banner passive: scares off enemies that get too close
@@ -136,6 +148,17 @@ public class HeroController : MonoBehaviour
     float drainTime;                         // seconds on the same enemy (Ice Soul Drain freezes at 2s)
     float dashT, dashRefill;
     Vector2 dashDir;
+
+    // Ember: Roll (ability key) + Rapid Fire (E). Dagger with Black Hole: every 4 dagger attacks charge a
+    // Void Mark; the next roll becomes a warp to the safest spot nearby that leaves a black hole behind.
+    public const float RollCd = 1.2f, RollTime = 0.22f, RollSpeed = 13f;
+    public const int VoidHitsNeeded = 4;
+    public float RollCooldown { get; private set; }
+    public int VoidHits { get; private set; }
+    public bool VoidMark { get; private set; }
+    float rollT, afterT;
+    Vector2 rollDir;
+    SpriteRenderer voidMarkSr;
     int swingDir = 1;     // swings alternate left->right / right->left
 
     public void Setup(CharacterDef c, int primaryWeaponId)
@@ -308,6 +331,7 @@ public class HeroController : MonoBehaviour
         if (SurgeLeft > 0f) SurgeLeft -= dt;
         if (SurgeCooldown > 0f) SurgeCooldown -= dt;
         if (BlinkCooldown > 0f) BlinkCooldown -= dt;
+        if (RollCooldown > 0f) RollCooldown -= dt;
         if (GuardCooldown > 0f) GuardCooldown -= dt;
         drainingThisFrame = false;
         if (WailCooldown > 0f) WailCooldown -= dt;
@@ -340,6 +364,19 @@ public class HeroController : MonoBehaviour
         {
             dashT -= dt;
             rb.linearVelocity = dashDir * 14f;
+        }
+        else if (rollT > 0f)
+        {
+            rollT -= dt;
+            rb.linearVelocity = rollDir * RollSpeed;
+            float spin = (1f - Mathf.Clamp01(rollT / RollTime)) * 360f * (rollDir.x >= 0f ? -1f : 1f);
+            bodySr.transform.localRotation = Quaternion.Euler(0f, 0f, rollT > 0f ? spin : 0f);
+            afterT -= dt;
+            if (afterT <= 0f)
+            {
+                afterT = 0.04f;
+                Afterimage.Spawn(bodySr, new Color(heroColor.r, heroColor.g, heroColor.b, 0.55f), 0.22f);
+            }
         }
         else
         {
@@ -382,10 +419,20 @@ public class HeroController : MonoBehaviour
             if (inRange) Attack(f, Target);
         }
         if (eq.id == CombatData.SoulBanner) UpdateWail();     // Soul Banner passive, whatever action is on
+        bool charged = f.kind == FnKind.Homerun && HomerunCharged;
         if (heldHasSprite)                                    // charged Homerun: the hammer glows gold
-            heldSr.color = f.kind == FnKind.Homerun && HomerunCharged
+            heldSr.color = charged
                 ? Color.Lerp(new Color(1f, 0.85f, 0.3f), Color.white, 0.25f + 0.25f * Mathf.Sin(Time.time * 10f))
                 : Color.white;
+        if (charged && chargeArt == null && heldSr != null)
+            chargeArt = ExtraFx.Play("charge", heldSr.transform.position, Vector2.one, 0f, 22, true, heldSr.transform);
+        if (chargeArt != null)
+        {
+            chargeArt.enabled = charged;
+            float ps = Mathf.Max(0.01f, heldSr.transform.lossyScale.x);
+            chargeArt.transform.localPosition = new Vector3(0f, 0.75f, 0f);                // the hammer head (the picture stands up)
+            chargeArt.transform.localScale = Vector3.one * (1.1f / ps);                       // ~1.1 units across in the world
+        }
         if (f.kind == FnKind.Deflect && GuardCooldown <= 0f)
         {
             BoltProjectile shot = IncomingShot(f.reach + 0.4f);   // same distance DeflectShots catches
@@ -400,6 +447,7 @@ public class HeroController : MonoBehaviour
         }
 
         UpdateBubble(dt);
+        UpdateVoidMark();
         UpdateSoulWisps(eq.id == CombatData.SoulBanner);
 
         // ----- color feedback -----
@@ -450,9 +498,12 @@ public class HeroController : MonoBehaviour
             transform.position = to;
             invuln = Mathf.Max(invuln, 0.25f);
             BlinkCooldown = BlinkCd;
+            if (Equipped.Resolve().attrs.Contains(Attr.Void)) BlackHole.Spawn(from, 2f, 1.2f, 3.5f);   // Black Hole: catches whoever chased you
             Color bc = new Color(heroColor.r, heroColor.g, heroColor.b, 0.6f);
             Color bpx = new Color(heroColor.r, heroColor.g, heroColor.b, 0.95f);
-            if (PixelFx.Play(Fx.MagicBurst, from, 1.5f, bpx, 18f, 18) == null)
+            if (ExtraFx.Play("blinkout", from, Vector2.one * 0.5f, 0f, 18, false) != null)
+                ExtraFx.Play("blinkin", to, Vector2.one * 0.55f, 0f, 18, false);
+            else if (PixelFx.Play(Fx.MagicBurst, from, 1.5f, bpx, 18f, 18) == null)
             {
                 FadeSprite.Spawn(from, new Vector2(1.1f, 1.1f), bc, 0.3f, true);
                 FadeSprite.Spawn(to, new Vector2(1.4f, 1.4f), bc, 0.3f, true);
@@ -463,18 +514,90 @@ public class HeroController : MonoBehaviour
                 PixelFx.Frost(to, 4, 1f);        // sparkles where you land
             }
         }
-        else
+        else if (ability == HeroAbility.Roll)
         {
-            if (SurgeCooldown > 0f || SurgeLeft > 0f) return;
-            SurgeLeft = 4f;
-            SurgeCooldown = 12f;
-            HudView.Float(transform.position + Vector3.up * 0.9f, "SURGE!", new Color(1f, 0.75f, 0.2f));
+            if (RollCooldown > 0f || rollT > 0f) return;
+            RollCooldown = RollCd;
+            if (VoidMark && Equipped.id == CombatData.Dagger) { VoidWarp(); return; }
+            rollDir = move.sqrMagnitude > 0.01f ? move.normalized : -Face;     // standing still: roll away from the target
+            rollT = RollTime;
+            afterT = 0f;
+            invuln = Mathf.Max(invuln, RollTime + 0.08f);
+            if (!PixelFx.Play(Fx.Dust, transform.position, 1f, new Color(1f, 1f, 1f, 0.8f), 14f, 9))
+                FadeSprite.Spawn(transform.position, new Vector2(0.9f, 0.9f), new Color(heroColor.r, heroColor.g, heroColor.b, 0.4f), 0.2f, true);
         }
+        else RapidFire();
+    }
+
+    // Ember E (the old Surge): 4s of much faster attacks, 12s cooldown
+    void RapidFire()
+    {
+        if (SurgeCooldown > 0f || SurgeLeft > 0f) return;
+        SurgeLeft = 4f;
+        SurgeCooldown = 12f;
+        HudView.Float(transform.position + Vector3.up * 0.9f, "RAPID FIRE!", new Color(1f, 0.75f, 0.2f));
+    }
+
+    // Dagger + Black Hole: warp to the safest spot within ~4 (farthest from every enemy, inside the room)
+    // and leave a black hole where you were, so the enemies that were crowding you get pulled together.
+    void VoidWarp()
+    {
+        Vector2 from = transform.position;
+        Vector2 c = RoomDirector.Center;
+        float hx = RoomDirector.RoomW / 2f - 0.6f, hy = RoomDirector.RoomH / 2f - 0.6f;
+        Vector2 best = from;
+        float bestScore = -1f;
+        for (int i = 0; i < 16; i++)
+        {
+            float a = i * Mathf.PI / 8f;
+            for (int r = 3; r <= 4; r++)
+            {
+                Vector2 p = from + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r;
+                p.x = Mathf.Clamp(p.x, c.x - hx, c.x + hx);
+                p.y = Mathf.Clamp(p.y, c.y - hy, c.y + hy);
+                float near = 99f;
+                foreach (FoeController f in FoeController.All)
+                    if (f != null && !f.IsDead) near = Mathf.Min(near, Vector2.Distance(p, f.transform.position));
+                if (near > bestScore) { bestScore = near; best = p; }
+            }
+        }
+        VoidMark = false;
+        VoidHits = 0;
+        rb.position = best;
+        transform.position = best;
+        invuln = Mathf.Max(invuln, 0.3f);
+        BlackHole.Spawn(from, 2.5f, 1.5f, 4f);
+        Color v = ElementProcs.VoidColor;
+        if (PixelFx.Play(Fx.MagicBurst, from, 1.4f, v, 18f, 18) != null) PixelFx.Play(Fx.MagicBurst, best, 1.6f, v, 18f, 18);
+        else { FadeSprite.Spawn(from, Vector2.one * 1.2f, new Color(v.r, v.g, v.b, 0.6f), 0.3f, true); FadeSprite.Spawn(best, Vector2.one * 1.4f, new Color(v.r, v.g, v.b, 0.6f), 0.3f, true); }
+        HudView.Float(best + Vector2.up * 1f, "WARP!", v);
+    }
+
+    // every dagger attack with Black Hole on counts toward the next Void Mark
+    void CountVoidHit(FunctionDef f)
+    {
+        if (Equipped.id != CombatData.Dagger || !f.attrs.Contains(Attr.Void) || VoidMark) return;
+        if (++VoidHits < VoidHitsNeeded) return;
+        VoidMark = true;
+        HudView.Float(transform.position + Vector3.up * 1.1f, "VOID MARK - roll to warp", ElementProcs.VoidColor);
+    }
+
+    void UpdateVoidMark()
+    {
+        bool show = VoidMark && Equipped.id == CombatData.Dagger;
+        if (show && voidMarkSr == null)
+            voidMarkSr = SpriteFactory.Make("VoidMark", SpriteFactory.Circle, ElementProcs.VoidColor, Vector2.one * 0.22f, 13, transform).GetComponent<SpriteRenderer>();
+        if (voidMarkSr == null) return;
+        voidMarkSr.enabled = show;
+        if (!show) return;
+        voidMarkSr.transform.localPosition = new Vector3(0f, 0.95f + 0.06f * Mathf.Sin(Time.time * 6f), 0f);
+        voidMarkSr.transform.localScale = Vector3.one * 0.22f * (1f + 0.2f * Mathf.Sin(Time.time * 12f));
     }
 
     // ---------------- attacks ----------------
     void Attack(FunctionDef f, FoeController target)
     {
+        CountVoidHit(f);
         // special from an ability: Dash + a melee hit = Dash Slash
         if (ability == HeroAbility.Dash && f.IsMelee && SinceDash < 0.5f)
         {
@@ -487,13 +610,19 @@ public class HeroController : MonoBehaviour
         }
 
         cd = f.cooldown;
+        // Black Hole Chant / Black Hole staff shot: hits much harder, but 3x the cooldown
+        if ((f.kind == FnKind.Chant || IsStaffOrb(f)) && f.attrs.Contains(Attr.Void)) cd *= VoidCdMul;
+        else if (f.kind == FnKind.Chant && f.attrs.Contains(Attr.Poison)) cd *= PoisonChantMul;   // the skull cloud: slower, hits harder
         Color col = AttackColor(f);
 
         switch (f.kind)
         {
             case FnKind.Arc: DoArc(f, col); break;
             case FnKind.Thrust: DoThrust(f, col); break;
-            case FnKind.Projectile: Shoot(f, Face, col); StartWeaponAnim(3, 0.16f, 0f, 0f, 0f); break;
+            case FnKind.Projectile:
+                if (!StaffElementShot(f, target, col)) Shoot(f, Face, col);
+                StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
+                break;
             case FnKind.Volley:
                 for (int i = 0; i < f.count; i++)
                 {
@@ -521,7 +650,8 @@ public class HeroController : MonoBehaviour
                     // circle where the target will be when it bursts
                     Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
                     Vector2 lead = trb != null ? trb.linearVelocity * f.delay * 0.6f : Vector2.zero;
-                    Blast.Spawn((Vector2)target.transform.position + lead, f.aoe, f.delay, f.damage, f.attrs, col);
+                    float chantDmg = f.damage * (f.attrs.Contains(Attr.Poison) && !f.attrs.Contains(Attr.Void) ? PoisonChantMul : 1f);
+                    Blast.Spawn((Vector2)target.transform.position + lead, f.aoe, f.delay, chantDmg, f.attrs, col);
                     StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
                     break;
                 }
@@ -533,6 +663,8 @@ public class HeroController : MonoBehaviour
             case FnKind.Shockwave:
                 // a ring spreads out from the hero; StartWeaponAnim = the hammer comes down
                 ShockRing.Spawn(transform.position, f.reach, 0.25f, f.damage, f.attrs, f.stun, 0f, col, true);
+                ExtraFx.Play("slam", transform.position, Vector2.one * f.reach * 2f / 1.46f * 0.8f, 0f, 9, false);
+                RoomDirector.Shake(0.05f, 0.1f);
                 StartWeaponAnim(2, 0.2f, 0f, 0f, 0.3f);
                 break;
             case FnKind.RockSpike:
@@ -684,7 +816,49 @@ public class HeroController : MonoBehaviour
                              SpriteFactory.Spike, Angle(Face), true);
     }
 
-    void Shoot(FunctionDef f, Vector2 dir, Color col)
+    const float VoidCdMul = 3f, VoidOrbMul = 4f, VoidOrbRadius = 1.5f, PoisonChantMul = 1.5f;
+    static bool IsStaffOrb(FunctionDef f) { return f.kind == FnKind.Projectile && f.look == ShotLook.Orb && f.growth > 1f; }
+
+    // the Staff's orb takes the shape of its element: Fire = fireball (as before), Ice = ice spike, Poison = a dripping
+    // venom glob that leaves a pool, Shock = an instant lightning bolt, Black Hole = a slow black ball that swallows
+    // what it touches. Returns false when the normal shot should be fired.
+    bool StaffElementShot(FunctionDef f, FoeController target, Color col)
+    {
+        if (!IsStaffOrb(f)) return false;
+        Vector2 origin = (Vector2)transform.position + Face * 0.6f;
+        if (f.attrs.Contains(Attr.Void))
+            return VoidOrb.Spawn(origin, target, f.damage * VoidOrbMul, f.attrs, VoidOrbRadius) != null;
+        Attr e = Attr.Slash;
+        for (int i = f.attrs.Count - 1; i >= 0; i--)
+        {
+            Attr a = f.attrs[i];
+            if (a == Attr.Fire || a == Attr.Frozen || a == Attr.Shock || a == Attr.Poison) { e = a; break; }
+        }
+        if (e == Attr.Shock && target != null)
+        {
+            // a bolt of lightning straight from the staff: lands instantly; farther targets still take more (like the orb)
+            Vector2 tp = target.transform.position;
+            float k = Mathf.Clamp01(Vector2.Distance(origin, tp) / Mathf.Max(0.1f, f.range));
+            float dmg = f.damage * (1f + (f.growth - 1f) * k);
+            Zap.Spawn(origin, tp, ElementProcs.ShockColor);
+            target.Damage(dmg, f.attrs);
+            foreach (FoeController o in new List<FoeController>(FoeController.All))
+                if (o != null && o != target && !o.IsDead && Vector2.Distance(tp, o.transform.position) <= f.splashRadius + o.radius)
+                    o.Damage(dmg * f.splash, f.attrs);
+            return true;
+        }
+        if (e == Attr.Frozen || e == Attr.Poison)
+        {
+            BoltProjectile b = Shoot(f, Face, col);
+            ExtraFx.Sheet art = ExtraFx.Get(e == Attr.Frozen ? "icespike" : "venomglob");
+            if (art != null) b.Restyle(art.frames[0], e == Attr.Frozen ? 0.95f : 0.8f, e == Attr.Frozen ? -90f : 0f);
+            if (e == Attr.Poison) b.SetVenom(1.1f, 3f);
+            return true;
+        }
+        return false;
+    }
+
+    BoltProjectile Shoot(FunctionDef f, Vector2 dir, Color col)
     {
         Vector2 origin = (Vector2)transform.position + dir.normalized * 0.6f;
         ShotLook look = f.kind == FnKind.Revolver ? ShotLook.Bullet : f.look;      // the revolver fires real bullets
@@ -693,6 +867,7 @@ public class HeroController : MonoBehaviour
         if (f.growth > 1f) b.SetGrowth(f.growth, f.range);
         if (f.splash > 0f) b.SetSplash(f.splash, f.splashRadius, col);
         if (f.falloff > 0f) b.SetFalloff(f.falloff);
+        return b;
     }
 
     // ---------------- Sorcerer: Staff ----------------
@@ -774,9 +949,21 @@ public class HeroController : MonoBehaviour
         bool ok = Target != null && Vector2.Distance(pos, Target.transform.position) <= f.range + Target.radius;
         if (!ok) { HideBeam(); beamTarget = null; beamTime = 0f; return; }
 
-        if (Target != beamTarget) { beamTarget = Target; beamTime = 0f; }
+        if (Target != beamTarget) { beamTarget = Target; beamTime = 0f; frostT = 0f; }
         beamTime += dt;
         float ramp = Mathf.Clamp01(beamTime / f.duration);
+
+        // Ice: frost builds up on the enemy while the ray stays on it; at full build-up it freezes solid (then builds again)
+        if (f.attrs.Contains(Attr.Frozen))
+        {
+            frostT += dt;
+            if (frostT >= f.duration)
+            {
+                frostT = -1f;
+                Target.Stun(FrostRayFreeze, true);
+                PixelFx.Frost(Target.transform.position, 6, Target.radius * 2f);
+            }
+        }
 
         if (cd <= 0f)
         {
@@ -784,7 +971,7 @@ public class HeroController : MonoBehaviour
             Target.Damage(f.damage * (1f + 2f * ramp), f.attrs);
         }
 
-        if (ShowPixelBeam(pos + Face * 0.6f, Target.transform.position, AttackColor(f), BeamFx.StyleOf(f.attrs, false), ramp)) return;   // hotter the longer it stays locked on
+        if (ShowPixelBeam(pos + Face * 0.6f, Target.transform.position, AttackColor(f), BeamFx.StaffStyle(f.attrs), ramp)) return;   // hotter the longer it stays locked on
 
         if (beamSr == null)
             beamSr = SpriteFactory.Make("Beam", SpriteFactory.Square, Color.white, Vector2.one, 14, null).GetComponent<SpriteRenderer>();
@@ -798,6 +985,8 @@ public class HeroController : MonoBehaviour
         beamSr.color = c;
     }
 
+    float frostT;
+    const float FrostRayFreeze = 1f;
     BeamStyle tetherStyle = BeamStyle.Soul;
 
     // pixel beam shared by Beam and Soul Drain (they never run together). false = no pixel art, draw the old line
@@ -813,6 +1002,7 @@ public class HeroController : MonoBehaviour
     {
         if (beamFx != null) beamFx.Hide();
         if (beamSr != null) beamSr.enabled = false;
+        if (drainArt != null) drainArt.enabled = false;
     }
 
     // ---------------- Sorcerer: Tome ----------------
@@ -826,9 +1016,14 @@ public class HeroController : MonoBehaviour
             cd = f.cooldown;
             // children of the hero, so they move with it instead of trailing behind
             {
-                SpriteRenderer o = SpriteFactory.Make("Orb", SpriteFactory.Circle, col, Vector2.one * f.radius * 2.2f, 13, transform)
-                                                .GetComponent<SpriteRenderer>();
-                PixelFx.Dress(o, Fx.Orb, f.radius * 5f, 10f);         // glowing pixel orb
+                // a crackling arcane plasma shot (pixfang), tinted by the element; the old pixel orb if the sheet is missing
+                // a round arcane orb (no tail) while it waits by the hero
+                SpriteRenderer o = ExtraFx.Play(PlainArcane(f) ? "orbc" : "orbg", transform.position, Vector2.one * OrbScale, 0f, 13, true, transform);
+                if (o == null)
+                {
+                    o = SpriteFactory.Make("Orb", SpriteFactory.Circle, col, Vector2.one * f.radius * 2.2f, 13, transform).GetComponent<SpriteRenderer>();
+                    PixelFx.Dress(o, Fx.Orb, f.radius * 5f, 10f);         // glowing pixel orb
+                }
                 barrageOrbs.Add(o);
             }
         }
@@ -840,7 +1035,7 @@ public class HeroController : MonoBehaviour
         {
             float a = spin + i * Mathf.PI * 2f / f.count;
             barrageOrbs[i].transform.localPosition = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * 1.1f;
-            barrageOrbs[i].color = col;
+            barrageOrbs[i].color = PlainArcane(f) ? Color.white : Color.Lerp(col, Color.white, 0.2f);
         }
 
         if (barrageOrbs.Count < f.count) return;
@@ -856,11 +1051,22 @@ public class HeroController : MonoBehaviour
             Vector2 op = orb.transform.position;
             BoltProjectile b = BoltProjectile.Create(op, op - pos, f.speed, f.damage, f.attrs, f.radius, true, col, 0, 0f, ShotLook.Orb);
             b.SetHoming(t);
+            if (PlainArcane(f)) b.Reskin("plasmac", PlasmaScale, Color.white);        // flies off as a plasma shot, tail and all
+            else b.Reskin("plasma", PlasmaScale, Color.Lerp(col, Color.white, 0.2f));
             Destroy(orb.gameObject);
         }
         barrageOrbs.Clear();
         cd = f.cooldown;
         StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+    }
+
+    const float PlasmaScale = 0.85f, OrbScale = 0.75f;
+    // no element on it: show the pixfang art in its own colors (brighter than a tinted grey copy)
+    static bool PlainArcane(FunctionDef f)
+    {
+        foreach (Attr a in f.attrs)
+            if (a == Attr.Fire || a == Attr.Frozen || a == Attr.Shock || a == Attr.Poison || a == Attr.Void) return false;
+        return true;
     }
 
     void ClearBarrage()
@@ -876,6 +1082,7 @@ public class HeroController : MonoBehaviour
     {
         if (Equipped.id == CombatData.SoulBanner) { SoulBurst(); return; }
         if (Equipped.Resolve().kind == FnKind.Homerun) { ChargeHammer(); return; }
+        if (ability == HeroAbility.Roll) { RapidFire(); return; }
         if (Time.time > noSpecialMsgT)
         {
             noSpecialMsgT = Time.time + 1f;
@@ -969,6 +1176,30 @@ public class HeroController : MonoBehaviour
         }
         if (bubbleFlash > 0f) bubbleFlash -= dt;
         bool on = Shield > 0f;
+        if (shieldArt == null && !shieldArtTried)
+        {
+            shieldArtTried = true;
+            shieldArt = ExtraFx.Play("shield", transform.position, Vector2.one * 1.45f, 0f, 12, true, transform);
+        }
+        if (shieldArt != null)
+        {
+            shieldArt.enabled = on;
+            bubble.enabled = bubbleRim.enabled = false;
+            if (!on) return;
+            // tinted by the element (none = its own violet); a hit flashes it white; it grows a little with the shield
+            Color st = ElementTint(Equipped.Resolve());
+            float sk = Mathf.Clamp01(Shield / Mathf.Max(1f, ShieldCap));
+            if (bubbleFlash > 0f) st = Color.Lerp(st, Color.white, 0.7f);
+            st.a = 0.65f + 0.35f * sk;
+            shieldArt.color = st;
+            shieldArt.transform.localPosition = Vector3.zero;
+            shieldArt.transform.localScale = Vector3.one * (1.3f + 0.25f * sk);
+            if (shieldBurns && Random.value < 0.25f) PixelFx.Embers(transform.position, 1, 0.8f);
+            else if (Equipped.Resolve().attrs.Contains(Attr.Frozen) && Random.value < 0.15f) PixelFx.Frost(transform.position, 1, 0.8f);
+            else if (Equipped.Resolve().attrs.Contains(Attr.Shock) && Random.value < 0.05f)
+                Zap.Spawn((Vector2)transform.position + Random.insideUnitCircle.normalized * 0.7f, (Vector2)transform.position + Random.insideUnitCircle.normalized * 0.7f, ElementProcs.ShockColor);
+            return;
+        }
         bubble.enabled = bubbleRim.enabled = on;
         if (!on) return;
 
@@ -1091,10 +1322,10 @@ public class HeroController : MonoBehaviour
         if (near == null) return;
         batCd = BatCooldown;
         Vector2 to = (Vector2)near.transform.position - pos;
-        near.Damage(BatDamage, f.attrs, true);
+        near.Damage(BatDamage, BatAttrs, true);          // the bat itself carries no element - only the ball does
         near.Knockback(to, BatKnockback);
         Color sc = AttackColor(f); sc.a = 0.6f;
-        SwingFx.Spawn(transform, Angle(to), 120f, BatReach, sc, swingDir, f.attrs);
+        SwingFx.Spawn(transform, Angle(to), 120f, BatReach, sc, swingDir, BatAttrs);
         PlayBatSwing(to);
     }
 
@@ -1161,19 +1392,26 @@ public class HeroController : MonoBehaviour
     }
 
     // Spirit Soldiers: one ghost every f.cooldown; max f.count alive, +1 per 2 souls; souls also add damage.
-    // Fire: they explode on contact instead.
+    // By element: wailing ghost / fire demon (explodes) / ice demon / viper / storm demon;
+    // Black Hole: bone hands crawl through the ground and grab an enemy.
     void UpdateSoldiers(FunctionDef f)
     {
         if (cd > 0f || Target == null) return;
         cd = f.cooldown;
-        bool fire = f.attrs.Contains(Attr.Fire);
-        SpiritGhost.Kind k = fire ? SpiritGhost.Kind.Bomber : SpiritGhost.Kind.Soldier;
+        SpiritGhost.Kind k = f.attrs.Contains(Attr.Fire) ? SpiritGhost.Kind.Bomber
+                           : f.attrs.Contains(Attr.Frozen) ? SpiritGhost.Kind.Frost
+                           : f.attrs.Contains(Attr.Poison) ? SpiritGhost.Kind.Viper
+                           : f.attrs.Contains(Attr.Shock) ? SpiritGhost.Kind.Storm : SpiritGhost.Kind.Soldier;
+        bool hands = f.attrs.Contains(Attr.Void);
         Color col = AttackColor(f);
-        int alive = SpiritGhost.Count(SpiritGhost.Kind.Soldier) + SpiritGhost.Count(SpiritGhost.Kind.Bomber);
+        int alive = SpiritGhost.Count(SpiritGhost.Kind.Soldier) + SpiritGhost.Count(SpiritGhost.Kind.Bomber) + SpiritGhost.Count(SpiritGhost.Kind.Frost)
+                  + SpiritGhost.Count(SpiritGhost.Kind.Viper) + SpiritGhost.Count(SpiritGhost.Kind.Storm) + VoidHands.Count;
         Vector2 pos = transform.position;
         int max = f.count + Souls / 2;
         if (alive >= max) return;
-        SpiritGhost.Spawn(k, pos + Random.insideUnitCircle * 0.6f, f.damage * (1f + SoulDamageBonus * Souls), f.speed, f.duration, f.attrs, col);
+        float dmg = f.damage * (1f + SoulDamageBonus * Souls);
+        if (hands) VoidHands.Spawn(pos, Target, dmg * 1.5f, f.attrs);
+        else SpiritGhost.Spawn(k, pos + Random.insideUnitCircle * 0.6f, dmg, f.speed, f.duration, f.attrs, col);
         StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
     }
 
@@ -1194,6 +1432,23 @@ public class HeroController : MonoBehaviour
     // a line from a to b (shared by Beam and Soul Drain)
     void DrawTether(Vector2 a, Vector2 b, Color c, float width)
     {
+        if (drainArt == null && !drainArtTried)
+        {
+            drainArtTried = true;
+            drainArt = ExtraFx.Play("drain", a, Vector2.one, 0f, 15, true, transform);
+        }
+        if (drainArt != null)
+        {
+            Vector2 d = b - a;
+            drainArt.enabled = true;
+            drainArt.transform.position = a;
+            drainArt.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg);
+            float sx = d.magnitude / 1.02f;                       // the stream in the picture is ~1 unit long
+            drainArt.transform.localScale = new Vector3(sx, Mathf.Clamp(sx, 0.7f, 1.2f), 1f);
+            Color dc = ElementTint(Equipped.Resolve());
+            dc.a = 0.9f;
+            drainArt.color = dc;
+        }
         if (ShowPixelBeam(a, b, c, tetherStyle, Mathf.Clamp01(drainTime / 2f))) return;
         if (beamSr == null)
             beamSr = SpriteFactory.Make("Beam", SpriteFactory.Square, Color.white, Vector2.one, 14, null).GetComponent<SpriteRenderer>();

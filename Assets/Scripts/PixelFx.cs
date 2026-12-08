@@ -106,6 +106,11 @@ public static class PixelFx
         if (!Load()) return null;
 
         float angle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+        if (look == ShotLook.Orb && Has(attrs, Attr.Fire))      // a real fireball (pixfang sheet), head first
+        {
+            SpriteRenderer fb = ExtraFx.Play("fireball", parent.position, Vector2.one * Mathf.Max(0.55f, radius * 3.2f), angle, 15, true, parent);
+            if (fb != null) return fb.gameObject;
+        }
         Fx fx;
         float scale, turn = 0f;           // turn = how far the picture has to be rotated so its "front" points along dir
         Color tint = Color.white;
@@ -375,6 +380,11 @@ public class FxLoop : MonoBehaviour
         return this;
     }
 
+    // one-shot effects start from their first frame (no random offset)
+    public FxLoop FromStart() { clock = 0f; return this; }
+    // jump to `time` seconds into the clip (so a clip's key moment can line up with something else)
+    public FxLoop At(float time) { clock = Mathf.Max(0f, time); return this; }
+
     void Update()
     {
         if (sr == null || frames == null) return;
@@ -513,7 +523,7 @@ public class StatusFx : MonoBehaviour
 }
 
 // What a beam / chain / tether looks like. Picked from the attack's element.
-public enum BeamStyle { Arcane, Fire, Ice, Soul }
+public enum BeamStyle { Arcane, Fire, Ice, Soul, ArcaneRay, Breath, Bolt, IceRay, Toxin, TintRay }   // ArcaneRay / Breath / Bolt / IceRay / Toxin = pixfang sheets (Staff beam, Soul Link)   // ArcaneRay / Breath / Bolt = pixfang sheets (Staff beam, Soul Link)
 
 // A pixel energy beam between two points: a scrolling strip, glowing ends and particles along it.
 // Fire = a stream of flames with rising embers, Ice = a jagged crystal beam shedding frost,
@@ -522,6 +532,10 @@ public enum BeamStyle { Arcane, Fire, Ice, Soul }
 public class BeamFx : MonoBehaviour
 {
     SpriteRenderer body, start, end;
+    SpriteRenderer whole;                // Breath / Bolt: one picture stretched from the caster to the target
+    ExtraFx.Sheet wholeSheet;
+    float wholeLen;                      // how long the picture is (world units at scale 1) from its pivot to its far end
+    float flipT;
     Sprite[] strip, flareStart, flareEnd;
     BeamStyle styleNow = (BeamStyle)(-1);
     float clock, sparkTimer;
@@ -532,6 +546,19 @@ public class BeamFx : MonoBehaviour
     Color flashColor;
     BeamStyle flashStyle;
     float flashIntensity;
+
+    // Staff Beam: Fire breathes flame, Shock is a constant bolt of lightning, everything else is the arcane ray in
+    // the element's color (Ice keeps its frost beam for now)
+    public static BeamStyle StaffStyle(List<Attr> attrs)
+    {
+        if (attrs != null && attrs.Contains(Attr.Fire) && ExtraFx.Get("breath") != null) return BeamStyle.Breath;
+        if (attrs != null && attrs.Contains(Attr.Shock) && ExtraFx.Get("chain") != null) return BeamStyle.Bolt;
+        bool ray = ExtraFx.Get("abeam_body") != null;
+        if (attrs != null && attrs.Contains(Attr.Frozen)) return ray ? BeamStyle.IceRay : BeamStyle.Ice;     // frost ray: ice crystals form along it
+        if (attrs != null && attrs.Contains(Attr.Poison) && ray) return BeamStyle.Toxin;                       // toxin tube: bubbles flow to the target
+        if (attrs != null && attrs.Contains(Attr.Void) && ray) return BeamStyle.TintRay;                        // the ray in the void's color
+        return ExtraFx.Get("abeamc_body") != null ? BeamStyle.ArcaneRay : ray ? BeamStyle.TintRay : BeamStyle.Arcane;
+    }
 
     public static BeamStyle StyleOf(List<Attr> attrs, bool soul)
     {
@@ -575,6 +602,34 @@ public class BeamFx : MonoBehaviour
                 strip = PixelFx.Frames(Fx.BeamFire); flareStart = flareEnd = PixelFx.Frames(Fx.FireSmall); break;
             case BeamStyle.Ice:
                 strip = PixelFx.Frames(Fx.BeamIce); flareStart = flareEnd = PixelFx.Frames(Fx.Sparkle); break;
+            case BeamStyle.ArcaneRay:
+            case BeamStyle.IceRay:
+            case BeamStyle.Toxin:
+            case BeamStyle.TintRay:
+                {
+                    // ArcaneRay = the ray in its own bright colors; the others = a grey copy tinted by the element
+                    string k = st == BeamStyle.ArcaneRay ? "abeamc" : "abeam";
+                    ExtraFx.Sheet b = ExtraFx.Get(k + "_body"), s0 = ExtraFx.Get(k + "_start"), s1 = ExtraFx.Get(k + "_end");
+                    if (b != null && s0 != null && s1 != null) { strip = b.frames; flareStart = s0.frames; flareEnd = s1.frames; break; }
+                    strip = PixelFx.Frames(Fx.Beam); flareStart = flareEnd = PixelFx.Frames(Fx.Orb); break;
+                }
+            case BeamStyle.Breath:
+            case BeamStyle.Bolt:
+                {
+                    wholeSheet = ExtraFx.Get(st == BeamStyle.Breath ? "breath" : "chain");
+                    if (wholeSheet != null)
+                    {
+                        if (whole == null)
+                            whole = SpriteFactory.Make("Whole", wholeSheet.frames[0], Color.white, Vector2.one, 15, transform).GetComponent<SpriteRenderer>();
+                        float pivotX = wholeSheet.frames[0].pivot.x / wholeSheet.w;
+                        wholeLen = wholeSheet.w * (1f - pivotX) * (st == BeamStyle.Bolt ? 0.96f : 0.92f) / wholeSheet.ppu;
+                    }
+                    ExtraFx.Sheet zap = ExtraFx.Get("zap");
+                    strip = PixelFx.Frames(Fx.Beam);
+                    flareStart = PixelFx.Frames(st == BeamStyle.Breath ? Fx.FireSmall : Fx.Sparkle);
+                    flareEnd = st == BeamStyle.Bolt && zap != null ? zap.frames : PixelFx.Frames(st == BeamStyle.Breath ? Fx.FireSmall : Fx.Sparkle);
+                    break;
+                }
             default:
                 strip = PixelFx.Frames(Fx.Beam); flareStart = flareEnd = PixelFx.Frames(Fx.Orb); break;
         }
@@ -602,9 +657,15 @@ public class BeamFx : MonoBehaviour
         clock += Time.deltaTime;
         Vector2 d = to - from;
         float len = Mathf.Max(0.1f, d.magnitude);
-        bool tinted = style == BeamStyle.Arcane || style == BeamStyle.Soul;   // fire and ice strips come pre-colored
+        bool wholeMode = (style == BeamStyle.Breath || style == BeamStyle.Bolt) && wholeSheet != null && whole != null;
+        if (whole != null) whole.enabled = wholeMode;
+        if (wholeMode) { ShowWhole(from, to, d, len, color, style, intensity, fade); return; }
+        bool ray = style == BeamStyle.ArcaneRay || style == BeamStyle.IceRay || style == BeamStyle.Toxin || style == BeamStyle.TintRay;
+        bool tinted = style == BeamStyle.Arcane || style == BeamStyle.Soul || (ray && style != BeamStyle.ArcaneRay);   // fire and ice strips come pre-colored
 
-        float thick = (0.4f + 0.5f * intensity + 0.05f * Mathf.Sin(Time.time * 40f)) * (0.4f + 0.6f * fade);
+        // the rays start thin and swell as the beam charges (Staff beam: over its 2s ramp)
+        float thick = ray ? (0.3f + 1.0f * intensity + 0.04f * Mathf.Sin(Time.time * 40f)) * (0.4f + 0.6f * fade)
+                          : (0.4f + 0.5f * intensity + 0.05f * Mathf.Sin(Time.time * 40f)) * (0.4f + 0.6f * fade);
         body.sprite = strip[(int)(clock * 14f) % strip.Length];
         body.size = new Vector2(len, 0.875f);                    // 0.875 = the strip's own height (14px) in world units
         body.transform.position = from + d / 2f;
@@ -620,7 +681,9 @@ public class BeamFx : MonoBehaviour
         start.sprite = flareStart[fi % flareStart.Length];
         end.sprite = flareEnd[fi % flareEnd.Length];
         start.transform.position = from; end.transform.position = to;
-        float flare = style == BeamStyle.Ice ? 2.2f : style == BeamStyle.Fire ? 0.9f : 1f;
+        Quaternion flareRot = Quaternion.Euler(0f, 0f, ray ? Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg : 0f);
+        start.transform.rotation = flareRot; end.transform.rotation = flareRot;
+        float flare = style == BeamStyle.Ice ? 2.2f : style == BeamStyle.Fire ? 0.9f : ray ? 0.8f : 1f;
         start.transform.localScale = Vector3.one * flare * 0.7f;
         end.transform.localScale = Vector3.one * flare * (1f + 0.8f * intensity + 0.15f * Mathf.Sin(Time.time * 35f));
         Color ec = tinted ? c : new Color(1f, 1f, 1f, c.a);
@@ -643,6 +706,24 @@ public class BeamFx : MonoBehaviour
                 PixelFx.Dot(to, Random.insideUnitCircle.normalized * Random.Range(1f, 2.5f), 0f, 0.35f,
                             new Color(0.9f, 0.98f, 1f), new Color(0.4f, 0.7f, 1f, 0f), 0.1f, 0.02f);
                 break;
+            case BeamStyle.IceRay:
+                // ice crystals keep forming along the ray, and frost piles up on the target
+                if (Random.value < 0.5f) PixelFx.Frost(at + side * Random.Range(-0.12f, 0.12f), 1, 0.05f);
+                PixelFx.Dot(at, side * Random.Range(-0.3f, 0.3f), 0f, 0.5f, new Color(0.9f, 0.98f, 1f), new Color(0.6f, 0.85f, 1f, 0f), 0.07f, 0.03f);
+                if (Random.value < 0.3f + 0.5f * intensity) PixelFx.Frost(to + Random.insideUnitCircle * 0.3f, 1, 0.1f);
+                break;
+            case BeamStyle.Toxin:
+                {
+                    // bubbles carried along the tube toward the target, swelling as they go
+                    Vector2 along = d / len;
+                    Vector2 b0 = from + d * Random.Range(0f, 0.6f) + side * Random.Range(-0.06f, 0.06f);
+                    PixelFx.Dot(b0, along * Random.Range(3f, 5f), 0f, Random.Range(0.25f, 0.45f),
+                                new Color(0.8f, 1f, 0.5f, 0.95f), new Color(0.35f, 0.75f, 0.15f, 0f), 0.05f, 0.13f);
+                    if (Random.value < 0.35f)
+                        PixelFx.Dot(to, new Vector2(Random.Range(-0.5f, 0.5f), -0.6f), -3f, 0.4f,
+                                    new Color(0.6f, 0.95f, 0.3f), new Color(0.3f, 0.65f, 0.1f, 0f), 0.09f, 0.04f);
+                    break;
+                }
             case BeamStyle.Soul:
                 PixelFx.Dot(at + side * Random.Range(-0.2f, 0.2f), new Vector2(side.x * Random.Range(-0.5f, 0.5f), Random.Range(0.3f, 0.9f)), 0.8f, 0.55f,
                             Color.Lerp(color, Color.white, 0.5f), new Color(color.r, color.g, color.b, 0f), 0.11f, 0.03f);
@@ -656,9 +737,55 @@ public class BeamFx : MonoBehaviour
         }
     }
 
+    // Breath / Bolt: the whole picture runs from the caster to the target
+    void ShowWhole(Vector2 from, Vector2 to, Vector2 d, float len, Color color, BeamStyle style, float intensity, float fade)
+    {
+        body.enabled = false;
+        start.enabled = style == BeamStyle.Bolt;
+        float ang = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+        whole.sprite = wholeSheet.frames[(int)(clock * wholeSheet.fps) % wholeSheet.frames.Length];
+        whole.transform.position = from;
+        whole.transform.rotation = Quaternion.Euler(0f, 0f, ang);
+        float sx = len / wholeLen;
+        float sy = style == BeamStyle.Bolt ? Mathf.Clamp(sx, 0.6f, 1.1f) * (0.8f + 0.4f * intensity)
+                                            : Mathf.Clamp(sx, 0.5f, 1.2f) * (0.75f + 0.45f * intensity);
+        if (style == BeamStyle.Bolt && (flipT -= Time.deltaTime) <= 0f) { flipT = 0.06f; whole.flipY = Random.value < 0.5f; }   // the bolt keeps re-forking
+        whole.transform.localScale = new Vector3(sx, sy, 1f);
+        whole.color = new Color(1f, 1f, 1f, (0.85f + 0.15f * intensity) * fade);
+
+        int fi = (int)(clock * 18f);
+        end.sprite = flareEnd[fi % flareEnd.Length];
+        end.transform.position = to;
+        end.transform.rotation = Quaternion.Euler(0f, 0f, style == BeamStyle.Bolt ? ang : 0f);
+        end.transform.localScale = Vector3.one * (style == BeamStyle.Bolt ? 0.8f + 0.4f * intensity : 0.9f + 0.5f * intensity);
+        end.color = new Color(1f, 1f, 1f, fade);
+        if (start.enabled)
+        {
+            start.sprite = flareStart[fi % flareStart.Length];
+            start.transform.position = from;
+            start.transform.localScale = Vector3.one * 0.8f;
+            start.color = new Color(1f, 0.95f, 0.6f, fade);
+        }
+
+        sparkTimer -= Time.deltaTime;
+        if (sparkTimer > 0f) return;
+        sparkTimer = 0.05f - 0.025f * intensity;
+        if (style == BeamStyle.Breath)
+        {
+            PixelFx.Embers(to + Random.insideUnitCircle * 0.3f, 1, 0.4f);
+            if (Random.value < 0.4f) PixelFx.Embers(from + d * Random.Range(0.3f, 1f), 1, 0.3f);
+        }
+        else
+        {
+            PixelFx.Dot(to, Random.insideUnitCircle.normalized * Random.Range(1.5f, 3f), 0f, 0.2f,
+                        Color.white, new Color(1f, 0.95f, 0.45f, 0f), 0.1f, 0.02f);
+        }
+    }
+
     public void Hide()
     {
         if (body != null) body.enabled = start.enabled = end.enabled = false;
+        if (whole != null) whole.enabled = false;
     }
 }
 

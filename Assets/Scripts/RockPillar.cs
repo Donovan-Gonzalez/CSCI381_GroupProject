@@ -3,6 +3,9 @@ using UnityEngine;
 
 // The Hammer's Rock Spike leaves a pillar: a solid block that enemy shots and enemies can't pass.
 // The hero's own shots fly through it (see BoltProjectile). At most MaxPillars at once; the oldest crumbles.
+// With an element it changes:  Ice = an ice spike.  Fire = a burning rock in a ring of fire that sets enemies
+// close to it alight.  Shock = a tesla coil that zaps the nearest enemy (within 3.5) every second.
+// Poison = a rock standing in a toxic pool (1.8).  Black Hole = no rock: a black hole that drags enemies in.
 public class RockPillar : MonoBehaviour
 {
     public const int MaxPillars = 2;
@@ -12,9 +15,15 @@ public class RockPillar : MonoBehaviour
     SpriteRenderer sr;
     Color color = new Color(0.62f, 0.52f, 0.40f);
     Vector3 fullScale = new Vector3(0.9f, 0.9f, 1f);
-    bool pixel, ice, fire;
+    bool pixel, ice, fire, shock, poison, voidHole;
+    float auraT;
+    const float FireAura = 1.4f, ZapRange = 3.5f, ZapDamage = 6f, PoolRadius = 1.8f, HoleRadius = 2.5f;
+    static readonly List<Attr> FireOnly = new List<Attr> { Attr.Fire };
+    static readonly List<Attr> ShockOnly = new List<Attr> { Attr.Shock };
+    SpriteRenderer burnArt;
     readonly List<SpriteRenderer> cracks = new List<SpriteRenderer>();   // Fire: glowing cracks on the rock
     SpriteRenderer flame;                                               // Fire: a flame burning on top
+    BlackHole hole;                                                     // Black Hole: goes away with the pillar
     float emberT;
     const float TallStretch = 1.25f;     // the rock is drawn a bit taller than it is wide, so it reads as a pillar
 
@@ -39,6 +48,9 @@ public class RockPillar : MonoBehaviour
         // pixel art: a stone pillar (an ice spike with Chill) that bursts up in a spray of rock
         p.ice = attrs != null && attrs.Contains(Attr.Frozen);
         p.fire = !p.ice && attrs != null && attrs.Contains(Attr.Fire);
+        p.shock = attrs != null && attrs.Contains(Attr.Shock);
+        p.poison = attrs != null && attrs.Contains(Attr.Poison);
+        p.voidHole = attrs != null && attrs.Contains(Attr.Void);
         Sprite[] art = PixelFx.Frames(p.ice ? Fx.IceSpike : Fx.RockPillar);
         if (art != null)
         {
@@ -48,12 +60,37 @@ public class RockPillar : MonoBehaviour
             p.color = p.fire ? new Color(0.85f, 0.55f, 0.45f) : Color.white;    // Fire: scorched, reddish rock
             p.fullScale = p.ice ? Vector3.one * 1.5f : new Vector3(0.7f, 0.7f * TallStretch, 1f);
             if (p.fire) p.AddFireLook();
-            PixelFx.RockBurst(pos, 8, 0.8f, p.ice);
+            if (p.poison) p.color = new Color(0.72f, 0.85f, 0.6f);          // mossy, poisoned stone
+            if (!p.voidHole) PixelFx.RockBurst(pos, 8, 0.8f, p.ice);
+        }
+        if (p.shock)            // the rock is replaced by a tesla coil
+        {
+            ExtraFx.Sheet coil = ExtraFx.Get("tesla");
+            if (coil != null)
+            {
+                p.sr.sprite = coil.frames[0];
+                p.sr.transform.localRotation = Quaternion.identity;
+                p.color = Color.white;
+                p.fullScale = Vector3.one * 1.7f;
+                p.pixel = true;
+            }
+        }
+        if (p.poison) PoisonPool.Spawn(pos, PoolRadius, life);           // stands in a toxic pool for its whole life
+        if (p.voidHole)                                                  // no rock at all: a black hole that holds enemies
+        {
+            Destroy(col);
+            p.sr.enabled = false;
+            p.pixel = false;                                             // no rubble when it ends
+            p.hole = BlackHole.Spawn(pos, HoleRadius, life, 2.5f);
         }
         all.Add(p);
     }
 
-    void OnDestroy() { all.Remove(this); }
+    void OnDestroy()
+    {
+        all.Remove(this);
+        if (hole != null) Destroy(hole.gameObject);     // a replaced pillar takes its black hole with it
+    }
 
     // world-space height of the top of the rock picture (pivot is near its base)
     float TopY(float grow)
@@ -79,6 +116,9 @@ public class RockPillar : MonoBehaviour
         }
         flame = SpriteFactory.Make("Flame", SpriteFactory.Circle, Color.white, Vector2.one * 0.4f, 11, transform).GetComponent<SpriteRenderer>();
         if (!PixelFx.Dress(flame, Fx.FireSmall, 0.6f, 10f)) flame.color = new Color(1f, 0.5f, 0.15f, 0.8f);
+        // the whole rock is wrapped in flames and stands in a ring of fire
+        burnArt = ExtraFx.Play("burning", transform.position, Vector2.one * 1.7f, 0f, 11, true, transform);
+        ExtraFx.Play("firering", transform.position, Vector2.one * FireAura * 2f / 1.3f, 0f, 4, true, transform);
     }
 
     // the boss doesn't get stopped by pillars: it smashes any it walks into (they still block its shots until then)
@@ -96,10 +136,34 @@ public class RockPillar : MonoBehaviour
         }
     }
 
+    // what the element does while the pillar stands
+    void Aura(float dt, float alpha)
+    {
+        if (burnArt != null) { Color bc = burnArt.color; bc.a = alpha; burnArt.color = bc; }
+        auraT -= dt;
+        if (auraT > 0f || t < 0.15f) return;
+        Vector2 me = transform.position;
+        if (fire)
+        {
+            auraT = 1f;
+            foreach (FoeController f in new List<FoeController>(FoeController.All))
+                if (f != null && !f.IsDead && Vector2.Distance(me, f.transform.position) - f.radius <= FireAura) f.Damage(2f, FireOnly);
+        }
+        else if (shock)
+        {
+            auraT = 1f;
+            FoeController f = ElementProcs.Nearest(me, ZapRange, null);
+            if (f == null) { auraT = 0.2f; return; }
+            Zap.Spawn(me + Vector2.up * 1.5f, f.transform.position, ElementProcs.ShockColor);     // from the top of the coil
+            f.Damage(ZapDamage, ShockOnly);
+        }
+    }
+
     // it falls apart into rubble
     void Crumble()
     {
         if (pixel) PixelFx.RockBurst(transform.position, 6, 0.5f, ice);
+        if (hole != null) { hole.End(); hole = null; }
     }
 
     void Update()
@@ -112,6 +176,7 @@ public class RockPillar : MonoBehaviour
         float a = Mathf.Clamp01((life - t) / 0.4f);
         sr.color = new Color(color.r, color.g, color.b, a);
 
+        Aura(Time.deltaTime, a);
         if (fire)
         {
             // the cracks glow and pulse once the pillar is up; the flame sits on top; embers drift off

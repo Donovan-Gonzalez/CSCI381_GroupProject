@@ -111,6 +111,20 @@ public class BoltProjectile : MonoBehaviour
     }
 
     // swap the shot's picture (Homerun ice fan: ice shards). turn = rotation so the picture's front points along the flight
+    // swaps the picture for an animated pixfang sheet (head first, keeps pointing where it flies - homing shots curve)
+    bool faceFlight;
+    public void Reskin(string sheet, float scale, Color tint)
+    {
+        Vector2 v = rb.linearVelocity;
+        SpriteRenderer sr2 = ExtraFx.Play(sheet, transform.position, Vector2.one * scale, Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg, 15, true, transform);
+        if (sr2 == null) return;
+        sr2.color = tint;
+        if (visual != null) Destroy(visual.gameObject);
+        visual = sr2.transform;
+        baseScale = visual.localScale;
+        faceFlight = true;
+    }
+
     public void Restyle(Sprite sprite, float scale, float turn)
     {
         if (visual == null || sprite == null) return;
@@ -125,6 +139,10 @@ public class BoltProjectile : MonoBehaviour
         visual.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg + turn);
         baseScale = visual.localScale;
     }
+
+    // Poison staff glob: drips as it flies and leaves a toxic pool where it hits an enemy
+    float poolRadius, poolLife, dripT;
+    public void SetVenom(float radius, float life) { poolRadius = radius; poolLife = life; }
 
     public void SetFalloff(float k) { falloff = k > 0f ? k : 1f; }
 
@@ -196,6 +214,12 @@ public class BoltProjectile : MonoBehaviour
         if (spin && visual != null) visual.Rotate(0f, 0f, -900f * dt);
 
         flown += speed * dt;
+        if (poolRadius > 0f && (dripT -= dt) <= 0f)
+        {
+            dripT = 0.07f;
+            PixelFx.Dot((Vector2)transform.position + Random.insideUnitCircle * 0.08f, new Vector2(0f, -0.4f), -2f, 0.35f,
+                        new Color(0.6f, 0.95f, 0.3f, 0.95f), new Color(0.3f, 0.65f, 0.1f, 0f), 0.08f, 0.04f);
+        }
         if (growth > 1f && visual != null)      // the orb swells as it gets stronger
             visual.localScale = baseScale * (1f + 0.6f * Mathf.Clamp01(flown / growDist));
 
@@ -204,6 +228,11 @@ public class BoltProjectile : MonoBehaviour
             Vector2 v = rb.linearVelocity;
             Vector2 want = ((Vector2)homing.transform.position - (Vector2)transform.position).normalized * speed;
             rb.linearVelocity = Vector2.Lerp(v, want, Mathf.Clamp01(dt * 7f)).normalized * speed;
+        }
+        if (faceFlight && visual != null)
+        {
+            Vector2 fv = rb.linearVelocity;
+            if (fv.sqrMagnitude > 0.01f) visual.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(fv.y, fv.x) * Mathf.Rad2Deg);
         }
 
         if (boomerang)
@@ -256,6 +285,7 @@ public class BoltProjectile : MonoBehaviour
                 foe.Damage(dmg, attrs);
                 PixelFx.Play(Fx.HitSpark, transform.position, 0.8f, Color.white, 16f, 18);
                 if (splash > 0f) Splash(foe, dmg);
+                if (poolRadius > 0f) PoisonPool.Spawn(transform.position, poolRadius, poolLife);
                 if (pierce > 0) { pierce--; damage *= falloff; }
                 else Destroy(gameObject);
             }

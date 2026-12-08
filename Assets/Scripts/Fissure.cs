@@ -82,11 +82,12 @@ public class Fissure : MonoBehaviour
         if (PixelFx.Available)
         {
             if (attrs.Contains(Attr.Fire) || attrs.Contains(Attr.Frozen)) PixelFx.Burst(attrs, to, aoe, Color.white);   // flames / ice shatter
-            PixelFx.RockBurst(to, 10, 1f, attrs.Contains(Attr.Frozen));
+            if (!attrs.Contains(Attr.Void)) PixelFx.RockBurst(to, 10, 1f, attrs.Contains(Attr.Frozen));
         }
         else
             FadeSprite.Spawn(to, new Vector2(0.9f, 1.6f), new Color(0.75f, 0.62f, 0.45f, 0.9f), 0.2f, SpriteFactory.Spike, 90f, true);
+        Destroy(gameObject);              // done first, so a problem in the pillar can never make the crack fire again
+        enabled = false;
         RockPillar.Spawn(to, pillarLife, attrs);
-        Destroy(gameObject);
     }
 }

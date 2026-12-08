@@ -15,7 +15,7 @@ using UnityEngine;
 //  In game: Left / Right = switch weapon, Up / Down = switch element (none / Ignite / Chill).
 // ---------------------------------------------------------------------------
 
-public enum Attr { Slash, Puncture, Fire, Frozen, Impact }       // attack attributes (used to hit weaknesses). Impact = blunt (hammer, explosions)
+public enum Attr { Slash, Puncture, Fire, Frozen, Impact, Shock, Poison, Void }   // attack attributes (used to hit weaknesses). Impact = blunt (hammer, explosions)
 public enum FnKind
 {
     Arc, Thrust, Projectile, Volley, Boomerang, Rain,
@@ -35,7 +35,7 @@ public enum FnKind
     Curse       // curses an enemy: it takes more damage; the curse jumps on death (Soul Banner)
 }
 public enum ShotLook { Orb, Arrow, Knife, Crescent, Axe, Bone, Bullet }        // how a projectile looks
-public enum HeroAbility { Dash, Surge, Blink }                   // character abilities
+public enum HeroAbility { Dash, Surge, Blink, Roll }             // character abilities (Ember: Roll on the ability key, Rapid Fire = the old Surge on E)
 
 // One attack ("action"): stats + attributes. Attacks fire automatically at the nearest enemy.
 public class FunctionDef
@@ -104,11 +104,21 @@ public class CharacterDef
 
 public static class CombatData
 {
-    // ----- Elements (rewarded in rooms 2 and 3). Fire = burn over time, Frozen = slow. -----
-    public static readonly string[] ElementNames = { "Ignite", "Chill" };
-    public static readonly Attr[] ElementAttrs = { Attr.Fire, Attr.Frozen };
-    static readonly string[] ElementPrefix = { "Flame", "Frost" };
-    public static readonly string[] ElementEffect = { "FIRE: burns for 3s", "FROZEN: slows for 2.5s" };
+    public const int AttrCount = 8;     // number of values in Attr
+
+    // ----- Elements (rewarded in rooms). Fire = burn, Frozen = slow, Shock = chain, Poison = toxic pool, Void = black hole -----
+    // (Shock / Poison / Void effects live in ElementFx.cs)
+    public static readonly string[] ElementNames = { "Ignite", "Chill", "Shock", "Venom", "Black Hole" };
+    public static readonly Attr[] ElementAttrs = { Attr.Fire, Attr.Frozen, Attr.Shock, Attr.Poison, Attr.Void };
+    static readonly string[] ElementPrefix = { "Flame", "Frost", "Storm", "Venom", "Void" };
+    public static readonly string[] ElementEffect =
+    {
+        "FIRE: burns for 3s",
+        "FROZEN: slows for 2.5s",
+        "SHOCK: lightning jumps to the nearest other enemy (40% damage)",
+        "POISON: leaves a toxic pool (2/s, slows 30%)",
+        "VOID: opens a small black hole that pulls enemies together"
+    };
 
     public const float BurnDps = 4f;
     public const float BurnTime = 3f;
@@ -281,7 +291,7 @@ public static class CombatData
                 new FunctionDef
                 {
                     name = "Soul Link", desc = "Chains the target + 2 nearby enemies for 5s: they bleed 6/s and take 25% of each other's damage. Switch weapons and hit them!",
-                    kind = FnKind.Link, damage = 5f, dot = 6f, duration = 5f, range = 8f, cooldown = 4f, links = 2, arcane = true
+                    kind = FnKind.Link, damage = 5f, dot = 6f, duration = 5f, range = 8f, cooldown = 2.5f, links = 2, arcane = true
                 }
             }
         },
@@ -321,7 +331,7 @@ public static class CombatData
             {
                 new FunctionDef
                 {
-                    name = "Revolver", desc = "6 quick shots (the 6th does x2), then a 1.2s reload + 0.3s to cock the hammer. Surge speeds up the reload too",
+                    name = "Revolver", desc = "6 quick shots (the 6th does x2), then a 1.2s reload + 0.3s to cock the hammer. Rapid Fire speeds up the reload too",
                     kind = FnKind.Revolver, look = ShotLook.Orb, damage = 6f, speed = 16f, range = 7f, radius = 0.09f,
                     count = 6, cooldown = 0.15f, duration = 1.2f, attrs = new List<Attr> { Attr.Puncture }
                 },
@@ -380,10 +390,10 @@ public static class CombatData
         new CharacterDef
         {
             name = "Ember",
-            blurb = "Weapons: Bow / Dagger / Firearms\nAbility: Surge (4s of much faster attacks,\nthen a long cooldown).",
+            blurb = "Weapons: Bow / Dagger / Firearms\nAbility: Roll (quick dodge, can't be hit).\nE: Rapid Fire (4s of much faster attacks).",
             color = new Color(1f, 0.55f, 0.20f),
             weapons = new[] { Bow, Dagger, Firearms },
-            ability = HeroAbility.Surge
+            ability = HeroAbility.Roll
         },
         new CharacterDef
         {
@@ -403,6 +413,9 @@ public static class CombatData
             case Attr.Puncture: return new Color(0.50f, 0.88f, 0.55f);
             case Attr.Fire: return new Color(1f, 0.60f, 0.24f);
             case Attr.Impact: return new Color(0.85f, 0.70f, 0.50f);
+            case Attr.Shock: return new Color(1f, 0.95f, 0.45f);
+            case Attr.Poison: return new Color(0.55f, 0.95f, 0.3f);
+            case Attr.Void: return new Color(0.68f, 0.42f, 1f);
             default: return new Color(0.56f, 0.83f, 1f);
         }
     }
@@ -415,6 +428,9 @@ public static class CombatData
             case Attr.Puncture: return "80e08c";
             case Attr.Fire: return "ff9a3d";
             case Attr.Impact: return "d9b380";
+            case Attr.Shock: return "fff273";
+            case Attr.Poison: return "8cf24d";
+            case Attr.Void: return "ad6bff";
             default: return "8fd4ff";
         }
     }
