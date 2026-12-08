@@ -663,8 +663,14 @@ public class HeroController : MonoBehaviour
             case FnKind.Shockwave:
                 // a ring spreads out from the hero; StartWeaponAnim = the hammer comes down
                 ShockRing.Spawn(transform.position, f.reach, 0.25f, f.damage, f.attrs, f.stun, 0f, col, true);
-                ExtraFx.Play("slam", transform.position, Vector2.one * f.reach * 2f / 1.46f * 0.8f, 0f, 9, false);
-                RoomDirector.Shake(0.05f, 0.1f);
+                // Shock: a ring of thunder (pixfang thunderclap, redrawn round); otherwise the ground slam
+                if (f.attrs.Contains(Attr.Shock) && ExtraFx.Play("thunderclap", transform.position, Vector2.one * f.reach * 2f, 0f, 9, false) != null)
+                    RoomDirector.Shake(0.09f, 0.16f);
+                else
+                {
+                    ExtraFx.Play("slam", transform.position, Vector2.one * f.reach * 2f / 1.46f * 0.8f, 0f, 9, false);
+                    RoomDirector.Shake(0.05f, 0.1f);
+                }
                 StartWeaponAnim(2, 0.2f, 0f, 0f, 0.3f);
                 break;
             case FnKind.RockSpike:
