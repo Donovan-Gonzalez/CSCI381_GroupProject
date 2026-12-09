@@ -7,6 +7,7 @@ public class ShockRing : MonoBehaviour
 {
     float radius, expand, damage, stun, fear, t;
     bool melee;
+    public bool centerProcs;     // hammer shockwave: pools / black holes are made at the hero, not on each enemy
     List<Attr> attrs;
     Color color;
     SpriteRenderer disc;
@@ -14,7 +15,7 @@ public class ShockRing : MonoBehaviour
     float particleT;
     readonly HashSet<FoeController> hit = new HashSet<FoeController>();
 
-    public static void Spawn(Vector2 pos, float radius, float expand, float damage, List<Attr> attrs,
+    public static ShockRing Spawn(Vector2 pos, float radius, float expand, float damage, List<Attr> attrs,
                              float stun, float fear, Color color, bool melee)
     {
         GameObject go = new GameObject("ShockRing");
@@ -31,6 +32,7 @@ public class ShockRing : MonoBehaviour
         r.disc = SpriteFactory.Make("Wave", SpriteFactory.Circle, color, Vector2.one * 0.2f, 4, go.transform).GetComponent<SpriteRenderer>();
         r.pixel = PixelFx.Dress(r.disc, Fx.Ring, 0.2f, 0);        // a pixel ring instead of a flat disc
         if (r.pixel && damage > 0f) PixelFx.DustPuff(pos, 1.6f);
+        return r;
     }
 
     // dust and stones kicked up along the edge of the ring (embers for fire, frost for ice)
@@ -81,7 +83,9 @@ public class ShockRing : MonoBehaviour
             if (foe == null || foe.IsDead || hit.Contains(foe)) continue;
             if (Vector2.Distance(pos, foe.transform.position) - foe.radius > r) continue;
             hit.Add(foe);
+            ElementProcs.NoPlace = centerProcs;
             if (damage > 0f) foe.Damage(damage, attrs, melee);
+            ElementProcs.NoPlace = false;
             if (stun > 0f) foe.Stun(stun);
             if (fear > 0f) foe.Fear(fear);
         }

@@ -52,6 +52,23 @@ public static class ExtraFx
     }
 
     // plays a sheet once (or loops it) on a new object; returns the renderer, or null if the sheet is missing
+    // how far the picture reaches in front of its pivot (world units at scale 1) - for stretching a streak to a distance
+    public static float Reach(string name)
+    {
+        Sheet s = Get(name);
+        if (s == null) return 1f;
+        return (s.w - s.frames[0].pivot.x) / s.ppu;
+    }
+
+    // true when the attack carries one of the five elements (then the grey copy of a sheet is tinted with its color)
+    public static bool Elemental(List<Attr> attrs)
+    {
+        if (attrs == null) return false;
+        foreach (Attr a in attrs)
+            if (a == Attr.Fire || a == Attr.Frozen || a == Attr.Shock || a == Attr.Poison || a == Attr.Void) return true;
+        return false;
+    }
+
     public static SpriteRenderer Play(string name, Vector2 pos, Vector2 scale, float angle, int order, bool loop, Transform parent = null)
     {
         Sheet s = Get(name);
@@ -82,6 +99,7 @@ public static class ElementProcs
     public static readonly Color VoidColor = new Color(0.68f, 0.42f, 1f);
 
     public static bool Suppress;          // set around a hit that must not trigger element procs (e.g. the shadow arms' grab)
+    public static bool NoPlace;           // no poison pool / black hole at the enemy (the hammer's shockwave makes one at the hero instead)
     static bool busy;                  // a lightning jump must not start another jump
     static float poolReady, holeReady;
     static readonly List<Attr> ShockOnly = new List<Attr> { Attr.Shock };
@@ -105,12 +123,12 @@ public static class ElementProcs
                 busy = false;
             }
         }
-        if (attrs.Contains(Attr.Poison) && Time.time >= poolReady)
+        if (attrs.Contains(Attr.Poison) && !NoPlace && Time.time >= poolReady)
         {
             poolReady = Time.time + PoolCd;
             PoisonPool.Spawn(at, PoolRadius, PoolTime);
         }
-        if (attrs.Contains(Attr.Void) && Time.time >= holeReady)
+        if (attrs.Contains(Attr.Void) && !NoPlace && Time.time >= holeReady)
         {
             holeReady = Time.time + HoleCd;
             BlackHole.Spawn(at, HoleRadius, HoleTime, HolePull);
@@ -347,14 +365,21 @@ public class BlackHole : MonoBehaviour
         }
 
         Vector2 me = transform.position;
-        foreach (FoeController f in FoeController.All)
+        dmgTick = dps > 0f && (dmgT -= dt) <= 0f;
+        if (dmgTick) dmgT = 0.25f;
+        foreach (FoeController f in new List<FoeController>(FoeController.All))
         {
             if (f == null || f.IsDead) continue;
             float d = Vector2.Distance(me, f.transform.position);
             if (d > radius + f.radius) continue;
             f.Pull(me, pull * (0.6f + 0.4f * (1f - d / (radius + f.radius))) * dt);
+            if (dmgTick) f.TickDamage(dps * 0.25f, Attr.Void, ElementProcs.VoidColor);
         }
     }
+
+    public float dps;              // > 0: also hurts everything inside (the sword's black-hole cut)
+    float dmgT;
+    bool dmgTick;
 
     public void End() { Collapse(); }
 

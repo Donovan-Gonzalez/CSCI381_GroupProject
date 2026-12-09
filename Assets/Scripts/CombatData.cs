@@ -202,7 +202,7 @@ public static class CombatData
             blurb = "Slow, heavy SWING that hits a wide fan.\nActions to learn: Spin (full circle) / Axe Throw (comes back)",
             actions = new[]
             {
-                Knock(ArcFn("Swing", "Wide, heavy chop in front of you - knocks enemies back", 22f, 2.1f, 150f, 0.95f, Attr.Slash), 5f),
+                Knock(ArcFn("Swing", "Wide, heavy chop in front of you - knocks enemies back", 22f, 2.6f, 150f, 0.95f, Attr.Slash), 5f),
                 Knock(ArcFn("Spin", "Spin attack that hits everything around you - knocks enemies back", 18f, 2.2f, 360f, 1.05f, Attr.Slash), 4f),
                 new FunctionDef
                 {

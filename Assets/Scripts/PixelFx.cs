@@ -190,6 +190,7 @@ public static class PixelFx
     // a little flash at a gun's muzzle, pointing along dir
     public static void MuzzleFlash(Vector2 pos, Vector2 dir)
     {
+        if (ExtraFx.Play("muzzle", pos, Vector2.one * 0.8f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg, 18, false) != null) return;   // pixfang pistol flash + smoke
         GameObject go = Play(Fx.Muzzle, pos, 1f, Color.white, 30f, 18);
         if (go != null) go.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg);
     }
@@ -505,7 +506,8 @@ public class StatusFx : MonoBehaviour
 
         // ---- chilled / frozen: ice crystals standing around the enemy + frost sparkles ----
         bool chilled = foe.Chilled && !foe.IsDead;
-        if (chilled && ice.Count == 0)
+        int shards = foe.IsDead ? 0 : foe.IceShards;            // the ice sword adds them one stab at a time
+        if (shards > 0 && ice.Count == 0)
         {
             Sprite[] f = PixelFx.Frames(Fx.IceShard);
             for (int i = 0; i < 3; i++)
@@ -517,7 +519,7 @@ public class StatusFx : MonoBehaviour
                 ice.Add(s);
             }
         }
-        foreach (GameObject s in ice) s.SetActive(chilled);
+        for (int i = 0; i < ice.Count; i++) ice[i].SetActive(i < shards);
         if (chilled && playing && Random.value < Time.deltaTime * 3f) PixelFx.Frost(transform.position, 1, foe.radius * 1.4f);
     }
 }
@@ -592,10 +594,27 @@ public class BeamFx : MonoBehaviour
         return true;
     }
 
-    void SetStyle(BeamStyle st)
+    // the element-colored rays (pixfang arcane-beam color variants): picked by whichever element color is nearest
+    static readonly string[] RayKeys = { "fire", "ice", "shock", "poison", "void" };
+    static readonly Attr[] RayAttrs = { Attr.Fire, Attr.Frozen, Attr.Shock, Attr.Poison, Attr.Void };
+    string rayKey;           // null = the grey copy, tinted
+    static string RayKeyFor(Color c)
     {
-        if (st == styleNow) return;
+        int best = -1; float bd = 0.12f;
+        for (int i = 0; i < RayAttrs.Length; i++)
+        {
+            Color e = CombatData.AttrColor(RayAttrs[i]);
+            float d = (c.r - e.r) * (c.r - e.r) + (c.g - e.g) * (c.g - e.g) + (c.b - e.b) * (c.b - e.b);
+            if (d < bd) { bd = d; best = i; }
+        }
+        return best >= 0 && ExtraFx.Get("abeam" + RayKeys[best] + "_body") != null ? RayKeys[best] : null;
+    }
+
+    void SetStyle(BeamStyle st, string key = null)
+    {
+        if (st == styleNow && key == rayKey) return;
         styleNow = st;
+        rayKey = key;
         switch (st)
         {
             case BeamStyle.Fire:
@@ -608,7 +627,7 @@ public class BeamFx : MonoBehaviour
             case BeamStyle.TintRay:
                 {
                     // ArcaneRay = the ray in its own bright colors; the others = a grey copy tinted by the element
-                    string k = st == BeamStyle.ArcaneRay ? "abeamc" : "abeam";
+                    string k = st == BeamStyle.ArcaneRay ? "abeamc" : rayKey != null ? "abeam" + rayKey : "abeam";
                     ExtraFx.Sheet b = ExtraFx.Get(k + "_body"), s0 = ExtraFx.Get(k + "_start"), s1 = ExtraFx.Get(k + "_end");
                     if (b != null && s0 != null && s1 != null) { strip = b.frames; flareStart = s0.frames; flareEnd = s1.frames; break; }
                     strip = PixelFx.Frames(Fx.Beam); flareStart = flareEnd = PixelFx.Frames(Fx.Orb); break;
@@ -652,7 +671,8 @@ public class BeamFx : MonoBehaviour
 
     public void Show(Vector2 from, Vector2 to, Color color, BeamStyle style, float intensity, float fade)
     {
-        SetStyle(style);
+        bool elemRay = style == BeamStyle.TintRay || style == BeamStyle.IceRay || style == BeamStyle.Toxin;
+        SetStyle(style, elemRay ? RayKeyFor(color) : null);
         if (!body.enabled) { body.enabled = start.enabled = end.enabled = true; }
         clock += Time.deltaTime;
         Vector2 d = to - from;
@@ -661,7 +681,7 @@ public class BeamFx : MonoBehaviour
         if (whole != null) whole.enabled = wholeMode;
         if (wholeMode) { ShowWhole(from, to, d, len, color, style, intensity, fade); return; }
         bool ray = style == BeamStyle.ArcaneRay || style == BeamStyle.IceRay || style == BeamStyle.Toxin || style == BeamStyle.TintRay;
-        bool tinted = style == BeamStyle.Arcane || style == BeamStyle.Soul || (ray && style != BeamStyle.ArcaneRay);   // fire and ice strips come pre-colored
+        bool tinted = style == BeamStyle.Arcane || style == BeamStyle.Soul || (ray && style != BeamStyle.ArcaneRay && rayKey == null);   // pre-colored sheets aren't tinted
 
         // the rays start thin and swell as the beam charges (Staff beam: over its 2s ramp)
         float thick = ray ? (0.3f + 1.0f * intensity + 0.04f * Mathf.Sin(Time.time * 40f)) * (0.4f + 0.6f * fade)

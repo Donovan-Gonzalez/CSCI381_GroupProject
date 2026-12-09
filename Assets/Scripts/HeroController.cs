@@ -329,6 +329,8 @@ public class HeroController : MonoBehaviour
         if (flash > 0f) flash -= dt;
         SinceDash += dt;
         if (SurgeLeft > 0f) SurgeLeft -= dt;
+        UpdateRageAura(dt);
+        UpdateSpin(dt);
         if (SurgeCooldown > 0f) SurgeCooldown -= dt;
         if (BlinkCooldown > 0f) BlinkCooldown -= dt;
         if (RollCooldown > 0f) RollCooldown -= dt;
@@ -529,6 +531,407 @@ public class HeroController : MonoBehaviour
         else RapidFire();
     }
 
+    // ================= Vanguard weapon x element specials (pieces in KnightFx.cs) =================
+    readonly List<FoeController> arcHits = new List<FoeController>(), thrustHits = new List<FoeController>();
+    readonly List<int> arcKills = new List<int>();          // per kill: -1 = it was poisoned
+    readonly List<Vector2> arcKillPos = new List<Vector2>();
+    int axeShockN;
+    float pillarReady;
+
+    // damage multiplier for one arc hit before it lands (axe + ice: chilled / frozen enemies take +50%)
+    float ArcHitMul(FunctionDef f, FoeController foe)
+    {
+        Attr e;
+        if (Equipped.Def.name == "Axe" && f.arc < 360f && KnightFx.Element(f.attrs, out e) && e == Attr.Frozen && foe.Chilled)
+        {
+            ExtraFx.Play("shatter", foe.transform.position, Vector2.one * 0.5f, 0f, 19, false);
+            return 1.5f;
+        }
+        return 1f;
+    }
+
+    // after a swing (sword Swing / axe Swing)
+    void ArcElement(FunctionDef f)
+    {
+        Attr e;
+        if (f.arc >= 360f || !KnightFx.Element(f.attrs, out e)) return;
+        Vector2 pos = transform.position;
+        string w = Equipped.Def.name;
+        if (w == "Sword")
+        {
+            switch (e)
+            {
+                case Attr.Fire:     // the usual (fire-tinted) slash, with tongues of flame bursting up along its sweep and embers flying off
+                    KnightFx.FlameArc(pos, Angle(Face), f.arc, f.reach, -swingDir);
+                    foreach (FoeController h in arcHits) h.Ignite(0.8f);
+                    break;
+                case Attr.Frozen:   // a wide arc of ice spikes bursts up along and beyond the blade's sweep
+                    KnightFx.IceSpikeArc(pos, Angle(Face), f.arc + 50f, f.reach, f.damage * 0.6f, -swingDir);
+                    break;
+                case Attr.Shock:    // a bolt from the sky on the first enemy cut, jumping to two more
+                    if (arcHits.Count > 0) KnightFx.Strike(arcHits[0].transform.position, f.damage * 0.6f, 2);
+                    break;
+                case Attr.Poison:   // the swept fan is left full of toxic fog
+                    ToxicCloud.Spawn(pos + Face * f.reach * 0.55f, f.reach * 0.6f, 2f, 5f);
+                    break;
+                case Attr.Void:     // a black hole torn open past the blade's reach: it pulls and hurts, and holds them away from you
+                    {
+                        BlackHole bh = BlackHole.Spawn(pos + Face * (f.reach + 1.1f), 1.2f, 1.6f, 2.5f);
+                        if (bh != null) bh.dps = 8f;
+                        break;
+                    }
+            }
+        }
+        else if (w == "Axe")
+        {
+            switch (e)
+            {
+                case Attr.Fire:     // the sword's flaming swing (two-tone slash + flames along the arc), and what it kills explodes
+                    KnightFx.FlameArc(pos, Angle(Face), f.arc, f.reach, -swingDir);
+                    foreach (FoeController h in arcHits) h.Ignite(0.8f);
+                    foreach (Vector2 kp in arcKillPos) KnightFx.Explode(kp, 1.3f, 14f);
+                    break;
+                case Attr.Shock:    // every 4th swing that connects calls lightning on the first enemy hit
+                    if (arcHits.Count > 0 && ++axeShockN >= 4)
+                    {
+                        axeShockN = 0;
+                        KnightFx.Strike(arcHits[0].transform.position, f.damage * 0.8f, 2, 0.5f);
+                    }
+                    break;
+                case Attr.Poison:   // a poisoned enemy cut down bursts into fog and passes the poison on
+                    for (int i = 0; i < arcKills.Count; i++)
+                    {
+                        if (arcKills[i] != -1) continue;
+                        ToxicCloud.Spawn(arcKillPos[i], 1.3f, 2.5f, 4f);
+                        foreach (FoeController n in KnightFx.Near(arcKillPos[i], 1.6f)) n.Poison(3f);
+                    }
+                    break;
+                case Attr.Void:     // gravity cut: whoever is hit is yanked in front of you and held a moment
+                    foreach (FoeController h in arcHits)
+                    {
+                        if (h == null || h.IsDead) continue;
+                        Vector2 hp = h.transform.position;
+                        Vector2 spot = pos + (hp - pos).normalized * 1f;
+                        h.Pull(spot, Vector2.Distance(hp, spot));
+                        h.Root(0.5f);
+                        ExtraFx.Play("tendrils", spot, Vector2.one * 0.55f, 0f, 12, false);
+                    }
+                    break;
+            }
+        }
+    }
+
+    // after a sword Thrust
+    void ThrustElement(FunctionDef f)
+    {
+        Attr e;
+        if (Equipped.Def.name != "Sword" || !KnightFx.Element(f.attrs, out e)) return;
+        Vector2 pos = transform.position, tip = pos + Face * f.reach;
+        switch (e)
+        {
+            case Attr.Fire:     // a pillar of fire bursts up at the point of the blade (at most one every 0.9s)
+                if (Time.time < pillarReady) break;
+                pillarReady = Time.time + 0.9f;
+                ExtraFx.Play("flamepillar", tip, Vector2.one * 1.05f, 0f, 21, false);
+                foreach (FoeController h in KnightFx.Near(tip, 1.1f)) { h.TickDamage(f.damage * 0.9f, Attr.Fire, CombatData.AttrColor(Attr.Fire)); h.Ignite(1.2f); }
+                break;
+            case Attr.Frozen:   // each stab leaves one ice shard on the enemy; the 3rd freezes it solid in a block (next hit shatters it, x3)
+                foreach (FoeController h in thrustHits)
+                {
+                    if (h == null || h.IsDead) continue;
+                    int n = h.AddSwordIce();
+                    if (n > 0) PixelFx.Frost(h.transform.position, 2, h.radius);
+                    if (n >= 3) h.IceBlock();
+                }
+                break;
+            case Attr.Shock:    // a white streak shoots out and closes up; once it's gone, lightning cracks down the same line
+                {
+                    Vector2 a = pos + Face * 0.3f, far = pos + Face * f.reach * 1.7f, dir = Face;
+                    float dmg = f.damage, width = f.width;
+                    KnightFx.Streak(a, far);
+                    KnightFx.After(KnightFx.StreakLife + 0.02f, () =>
+                    {
+                        if (!BeamFx.Flash(a, far, ElementProcs.ShockColor, BeamStyle.Bolt, 0.2f, 1f))
+                            Zap.Spawn(a, far, ElementProcs.ShockColor);
+                        float len = Vector2.Distance(a, far);
+                        foreach (FoeController o in KnightFx.Near((a + far) * 0.5f, len * 0.5f + 1f))
+                        {
+                            Vector2 rel = (Vector2)o.transform.position - a;
+                            float along = Vector2.Dot(rel, dir), side = Mathf.Abs(dir.x * rel.y - dir.y * rel.x);
+                            if (along < -o.radius || along > len + o.radius || side > width + o.radius) continue;
+                            o.TickDamage(dmg * 0.7f, Attr.Shock, ElementProcs.ShockColor);
+                            if (!o.IsDead) KnightFx.Chain(o.transform.position, o, dmg * 0.35f, 1, 2.2f);
+                        }
+                    });
+                    break;
+                }
+            case Attr.Poison:   // 5 venom stacks on one enemy burst
+                foreach (FoeController h in thrustHits)
+                {
+                    if (h == null || h.IsDead || ++h.venom < 5) continue;
+                    h.venom = 0;
+                    Vector2 hp = h.transform.position;
+                    HudView.Float(hp + Vector2.up * (h.radius + 0.8f), "TOXIC BURST!", CombatData.AttrColor(Attr.Poison));
+                    for (int i = 0; i < 12; i++)
+                        PixelFx.Dot(hp, Random.insideUnitCircle.normalized * Random.Range(1.5f, 3f), 0f, 0.4f, new Color(0.75f, 1f, 0.45f), new Color(0.3f, 0.7f, 0.1f, 0f), 0.16f, 0.05f);
+                    foreach (FoeController n in KnightFx.Near(hp, 1.3f)) n.TickDamage(26f, Attr.Poison, CombatData.AttrColor(Attr.Poison));
+                }
+                break;
+            case Attr.Void:     // a black line that closes in on its middle, dragging everyone along it into one spot
+                KnightFx.VoidLine(pos + Face * 0.3f, pos + Face * f.reach * 1.5f, f.width + 0.35f, f.damage * 0.6f);
+                break;
+        }
+    }
+
+    // a Sword Wave carrying an element
+    void WaveElement(FunctionDef f, BoltProjectile shot)
+    {
+        Attr e;
+        if (shot == null || !KnightFx.Element(f.attrs, out e)) return;
+        shot.noProcs = true;                                 // the wave's own element effects replace the generic ones
+        if (e == Attr.Fire || e == Attr.Frozen || e == Attr.Void)
+        {
+            // a wall of fire / a run of ice spikes / a void rift left along the wave's path
+            GroundPatch.Kind k = e == Attr.Fire ? GroundPatch.Kind.Fire : e == Attr.Frozen ? GroundPatch.Kind.Frost : GroundPatch.Kind.Rift;
+            float dps = e == Attr.Fire ? 8f : 6f, life = e == Attr.Frozen ? 3f : 2f;
+            float gap = e == Attr.Void ? KnightFx.PatchGap : KnightFx.TightGap;
+            Vector2 last = shot.transform.position;
+            bool art = e != Attr.Void;
+            RiftLine rift = e == Attr.Void ? RiftLine.Begin(last, Face, f.range, life) : null;    // the void draws one long tear
+            GroundPatch.Spawn(last, k, life, dps, art);
+            shot.onFly = (b, dt) =>
+            {
+                Vector2 p = b.transform.position;
+                while (Vector2.Distance(p, last) >= gap)
+                {
+                    last = Vector2.MoveTowards(last, p, gap);
+                    GroundPatch.Spawn(last, k, life, dps, art);
+                }
+                if (rift != null) rift.Reach(p);
+            };
+            if (rift != null) shot.onEnd = b => rift.Stop(b.transform.position);
+        }
+        else if (e == Attr.Shock)
+        {
+            // every enemy it passes arcs to a neighbour; every 2nd enemy it goes through, a clap of thunder there
+            float dmg = f.damage;
+            int n = 0;
+            shot.onHitFoe = (b, foe) =>
+            {
+                KnightFx.Chain(foe.transform.position, foe, dmg * 0.5f, 1, 2.5f);
+                if (++n % 2 != 0) return;
+                Vector2 p = foe.transform.position;
+                ExtraFx.Play("thunderclap", p, Vector2.one * 2.4f, 0f, 9, false);
+                foreach (FoeController o in KnightFx.Near(p, 1.3f)) o.TickDamage(dmg * 0.6f, Attr.Shock, ElementProcs.ShockColor);
+            };
+        }
+        else if (e == Attr.Poison)
+        {
+            // a toxic cloud bursts out where it hits an enemy (not twice in the same spot)
+            Vector2 lastCloud = new Vector2(1e6f, 1e6f);
+            shot.onHitFoe = (b, foe) =>
+            {
+                Vector2 p = foe.transform.position;
+                if (Vector2.Distance(p, lastCloud) < 1.5f) return;
+                lastCloud = p;
+                ToxicCloud.Spawn(p, 1.5f, 3f, 5f);
+            };
+        }
+    }
+
+    // an Axe Throw carrying an element
+    void ThrowElement(FunctionDef f, BoltProjectile axe)
+    {
+        Attr e;
+        if (axe == null || !KnightFx.Element(f.attrs, out e)) return;
+        switch (e)
+        {
+            case Attr.Fire:     // doesn't come back: where it stops, a ring of fire burns for a while
+                axe.onTurn = b =>
+                {
+                    AreaStrike.SpawnFire(b.transform.position, 1.4f, 3f, 0.4f, 5f, new List<Attr> { Attr.Fire });
+                    heldHideT = 0f;
+                    b.End();
+                };
+                break;
+            case Attr.Frozen:   // hit by the axe going out AND coming back: frozen, then brittle (+50% next hit)
+                {
+                    HashSet<FoeController> outHit = new HashSet<FoeController>();
+                    axe.onHitFoe = (b, foe) =>
+                    {
+                        if (!b.Returning) { outHit.Add(foe); return; }
+                        if (!outHit.Contains(foe)) return;
+                        foe.Stun(1f, true);
+                        foe.Brittle(3f);
+                        PixelFx.Frost(foe.transform.position, 6, foe.radius * 2f);
+                    };
+                    break;
+                }
+            case Attr.Shock:    // a storm cloud is left where it turns
+                axe.onTurn = b => StormCloud.Spawn(b.transform.position, 3.5f, 7f);
+                break;
+            case Attr.Poison:   // a trail of poison along the flight
+                {
+                    Vector2 last = axe.transform.position;
+                    axe.onFly = (b, dt) =>
+                    {
+                        Vector2 p = b.transform.position;
+                        if (Vector2.Distance(p, last) < 0.7f) return;
+                        last = p;
+                        PoisonPool.Spawn(p, 0.5f, 2.5f);
+                    };
+                    break;
+                }
+            case Attr.Void:     // on the way back it drags enemies along with it
+                axe.onFly = (b, dt) =>
+                {
+                    if (!b.Returning) return;
+                    Vector2 p = b.transform.position;
+                    foreach (FoeController n in KnightFx.Near(p, 0.9f)) n.Pull(p, 9f * dt);
+                };
+                break;
+        }
+    }
+
+    // ---- Axe Spin: now a 1.5s whirl that hits around you every 0.3s; the element decides what happens ----
+    FunctionDef spinF; Color spinCol;
+    float spinT, spinTickT, spinFxT, spinExtraT;
+    const float SpinTime = 1.5f, SpinTick = 0.3f, SpinShare = 0.45f;
+
+    void StartSpin(FunctionDef f, Color col)
+    {
+        spinF = f; spinCol = col;
+        spinT = SpinTime; spinTickT = 0f; spinFxT = 0f; spinExtraT = 0f;
+        cd += SpinTime;                                     // the cooldown starts when the whirl ends
+    }
+
+    void UpdateSpin(float dt)
+    {
+        if (spinT <= 0f || spinF == null) return;
+        FunctionDef f = spinF;
+        Vector2 pos = transform.position;
+        Attr e; bool el = KnightFx.Element(f.attrs, out e);
+        spinT -= dt;
+
+        if ((spinFxT -= dt) <= 0f)
+        {
+            spinFxT = 0.22f;
+            SwingFx.Spawn(transform, Random.value * 360f, 360f, f.reach, new Color(spinCol.r, spinCol.g, spinCol.b, 0.55f), 1, f.attrs);
+            StartWeaponAnim(1, 0.22f, 360f, 1, f.reach);
+        }
+        if ((spinTickT -= dt) <= 0f)
+        {
+            spinTickT = SpinTick;
+            foreach (FoeController foe in KnightFx.Near(pos, f.reach))
+            {
+                ElementProcs.Suppress = el;                  // the spin's own element effects replace the generic pool / black hole / chain
+                foe.Damage(f.damage * SpinShare, f.attrs, true);
+                ElementProcs.Suppress = false;
+            }
+        }
+
+        if (el && (spinExtraT -= dt) <= 0f)
+        {
+            switch (e)
+            {
+                case Attr.Shock:    // a human tesla coil: arcs to random enemies around
+                    {
+                        spinExtraT = 0.3f;
+                        List<FoeController> near = KnightFx.Near(pos, 3.5f);
+                        if (near.Count > 0)
+                        {
+                            FoeController z = near[Random.Range(0, near.Count)];
+                            Zap.Spawn(pos, z.transform.position, ElementProcs.ShockColor);
+                            z.TickDamage(6f, Attr.Shock, ElementProcs.ShockColor);
+                        }
+                        break;
+                    }
+                case Attr.Poison:   // flinging green venom off the blades: each glob arcs out and splats into a little pool
+                    {
+                        spinExtraT = 0.2f;
+                        float a = Random.value * Mathf.PI * 2f;
+                        VenomSpit.Throw(pos, pos + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * Random.Range(1.4f, 2.8f), 0.5f, 2.5f);
+                        break;
+                    }
+                case Attr.Void:     // a vortex: drags everything near onto a ring at the blades' edge (not onto you)
+                    spinExtraT = 0f;
+                    foreach (FoeController n in KnightFx.Near(pos, f.reach + 1.6f))
+                    {
+                        Vector2 off = (Vector2)n.transform.position - pos;
+                        if (off.sqrMagnitude < 0.0001f) off = Face;
+                        n.Pull(pos + off.normalized * f.reach * 0.8f, 3f * dt);
+                    }
+                    break;
+                default: spinExtraT = 99f; break;
+            }
+        }
+
+        if (spinT > 0f) return;
+        // the whirl ends
+        spinF = null;
+        if (!el) return;
+        FoeController aim = KnightFx.Nearest(pos, 9f);
+        switch (e)
+        {
+            case Attr.Fire: Tornado.Spawn(pos + Face * 0.6f, false, 3.5f, 10f); break;           // a slow fire tornado set loose
+            case Attr.Frozen:                                                                     // a frost nova, then ice spikes at up to 3 enemies
+                KnightFx.FrostNova(pos, 2.4f, 15f);
+                {
+                    int n = 0;
+                    foreach (FoeController t in KnightFx.Near(pos, 6f))
+                    {
+                        Vector2 d = ((Vector2)t.transform.position - pos).normalized;
+                        KnightFx.IceSpikeLine(pos + d * 1f, pos + d * 4.5f, 10f);
+                        if (++n >= 3) break;
+                    }
+                }
+                break;
+            case Attr.Void:                                                                       // ... and flings them all back out
+                {
+                    // the blast is drawn rising from its base: drop it so it bursts around the hero
+                    ExtraFx.Play("darkboom", pos + Vector2.down * 0.9f, Vector2.one * 1.5f, 0f, 21, false);
+                    float dmg = f.damage, r = f.reach + 1.2f;
+                    KnightFx.After(0.26f, () =>                   // hit when the picture actually bursts
+                    {
+                        Vector2 c = transform.position;
+                        RoomDirector.Shake(0.08f, 0.14f);
+                        foreach (FoeController n in KnightFx.Near(c, r))
+                        {
+                            n.TickDamage(dmg, Attr.Void, ElementProcs.VoidColor);
+                            n.Knockback((Vector2)n.transform.position - c, 9f);
+                        }
+                    });
+                }
+                break;
+        }
+    }
+
+    // Rapid Fire: a red rage aura at the hero's feet with embers rising off him while it lasts
+    SpriteRenderer rageAura, rageGlow;
+    float rageEmberT;
+    void UpdateRageAura(float dt)
+    {
+        bool on = SurgeLeft > 0f;
+        if (on && rageAura == null)
+        {
+            rageAura = ExtraFx.Play("rage", (Vector2)transform.position + Vector2.down * 0.45f, Vector2.one * 1.8f, 0f, 9, true, transform);
+            rageGlow = SpriteFactory.Make("RageGlow", SpriteFactory.Circle, new Color(1f, 0.25f, 0.1f, 0.3f), Vector2.one * 1.6f, 8, transform).GetComponent<SpriteRenderer>();
+        }
+        if (rageAura != null && !on)
+        {
+            Destroy(rageAura.gameObject); rageAura = null;
+            if (rageGlow != null) { Destroy(rageGlow.gameObject); rageGlow = null; }
+        }
+        if (!on) return;
+        if (rageGlow != null) rageGlow.color = new Color(1f, 0.25f, 0.1f, 0.22f + 0.12f * Mathf.Sin(Time.time * 12f));   // a hot pulsing glow
+        if ((rageEmberT -= dt) <= 0f)
+        {
+            rageEmberT = 0.03f;
+            PixelFx.Dot((Vector2)transform.position + new Vector2(Random.Range(-0.35f, 0.35f), Random.Range(-0.4f, 0.2f)), new Vector2(0f, 1.2f), 0f, 0.45f,
+                        new Color(1f, 0.55f, 0.2f), new Color(0.8f, 0.1f, 0.1f, 0f), 0.08f, 0.03f);
+        }
+    }
+
     // Ember E (the old Surge): 4s of much faster attacks, 12s cooldown
     void RapidFire()
     {
@@ -607,21 +1010,45 @@ public class HeroController : MonoBehaviour
             if (f.kind == FnKind.Arc) f.arc = Mathf.Max(f.arc, 150f);
             SinceDash = 99f;
             HudView.Float(transform.position + Vector3.up * 0.9f, "DASH SLASH!", new Color(1f, 0.85f, 0.3f));
+            if (target != null && ExtraFx.Play("xslash", target.transform.position, Vector2.one * 1.4f, Random.Range(-20f, 20f), 22, false) != null)
+                RoomDirector.Shake(0.08f, 0.14f);
         }
 
         cd = f.cooldown;
         // Black Hole Chant / Black Hole staff shot: hits much harder, but 3x the cooldown
         if ((f.kind == FnKind.Chant || IsStaffOrb(f)) && f.attrs.Contains(Attr.Void)) cd *= VoidCdMul;
         else if (f.kind == FnKind.Chant && f.attrs.Contains(Attr.Poison)) cd *= PoisonChantMul;   // the skull cloud: slower, hits harder
+        float tcd, tdmg;
+        KnightFx.Tune(Equipped.Def.name, f, out tcd, out tdmg);
+        if (tcd != 1f || tdmg != 1f) { cd *= tcd; f = f.Clone(); f.damage *= tdmg; }
         Color col = AttackColor(f);
 
         switch (f.kind)
         {
-            case FnKind.Arc: DoArc(f, col); break;
+            case FnKind.Arc:
+                if (Equipped.Def.name == "Axe" && f.arc >= 360f) { StartSpin(f, col); break; }
+                DoArc(f, col);
+                break;
             case FnKind.Thrust: DoThrust(f, col); break;
             case FnKind.Projectile:
-                if (!StaffElementShot(f, target, col)) Shoot(f, Face, col);
-                StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
+                if (!StaffElementShot(f, target, col))
+                {
+                    BoltProjectile shot = Shoot(f, Face, col);
+                    if (f.look == ShotLook.Crescent && shot != null)
+                    {
+                        Attr we;
+                        shot.WaveSkin(KnightFx.Element(f.attrs, out we) ? CombatData.AttrColor(we) : new Color(0.9f, 0.95f, 1f), f.radius / 0.45f);
+                    }
+                    if (f.look == ShotLook.Crescent && Equipped.Def.name == "Sword") WaveElement(f, shot);
+                }
+                if (f.look == ShotLook.Crescent)
+                {
+                    // Sword Wave: a real swing (blade + slash) sends the crescent off
+                    SwingFx.Spawn(transform, Angle(Face), 110f, 1.1f, new Color(col.r, col.g, col.b, 0.75f), swingDir, f.attrs);
+                    StartWeaponAnim(1, 0.16f, 110f, swingDir, 1.1f);
+                    swingDir = -swingDir;
+                }
+                else StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
                 break;
             case FnKind.Volley:
                 for (int i = 0; i < f.count; i++)
@@ -632,8 +1059,9 @@ public class HeroController : MonoBehaviour
                 StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
                 break;
             case FnKind.Boomerang:
-                BoltProjectile.SpawnBoomerang((Vector2)transform.position + Face * 0.6f, Face, f.speed, f.damage, f.attrs,
+                BoltProjectile axe = BoltProjectile.SpawnBoomerang((Vector2)transform.position + Face * 0.6f, Face, f.speed, f.damage, f.attrs,
                                               f.radius, col, f.range, transform);
+                if (Equipped.Def.name == "Axe") ThrowElement(f, axe);
                 StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
                 heldHideT = f.cooldown * 0.85f;     // the axe is out of your hand until it comes back
                 break;
@@ -662,7 +1090,14 @@ public class HeroController : MonoBehaviour
                 break;
             case FnKind.Shockwave:
                 // a ring spreads out from the hero; StartWeaponAnim = the hammer comes down
-                ShockRing.Spawn(transform.position, f.reach, 0.25f, f.damage, f.attrs, f.stun, 0f, col, true);
+                ShockRing ring = ShockRing.Spawn(transform.position, f.reach, 0.25f, f.damage, f.attrs, f.stun, 0f, col, true);
+                // Black Hole / Poison: one big hole / pool around the hero instead of one on every enemy hit
+                if (ring != null && (f.attrs.Contains(Attr.Void) || f.attrs.Contains(Attr.Poison)))
+                {
+                    ring.centerProcs = true;
+                    if (f.attrs.Contains(Attr.Void)) BlackHole.Spawn(transform.position, f.reach, 1.2f, 3.5f);
+                    if (f.attrs.Contains(Attr.Poison)) PoisonPool.Spawn(transform.position, f.reach * 0.75f, 3f);
+                }
                 // Shock: a ring of thunder (pixfang thunderclap, redrawn round); otherwise the ground slam
                 if (f.attrs.Contains(Attr.Shock) && ExtraFx.Play("thunderclap", transform.position, Vector2.one * f.reach * 2f, 0f, 9, false) != null)
                     RoomDirector.Shake(0.09f, 0.16f);
@@ -780,28 +1215,43 @@ public class HeroController : MonoBehaviour
     void DoArc(FunctionDef f, Color col)
     {
         Vector2 pos = transform.position;
+        int blunts = 0;
+        arcHits.Clear(); arcKills.Clear(); arcKillPos.Clear();
         foreach (FoeController foe in new List<FoeController>(FoeController.All))
         {
             if (foe == null || foe.IsDead) continue;
             Vector2 to = (Vector2)foe.transform.position - pos;
             if (to.magnitude > f.reach + foe.radius) continue;
             if (f.arc < 360f && Vector2.Angle(Face, to) > f.arc * 0.5f) continue;
-            foe.Damage(f.damage, f.attrs, true);
+            float hitMul = ArcHitMul(f, foe);
+            bool wasPoisoned = foe.Poisoned;
+            Attr swe;
+            ElementProcs.Suppress = (Equipped.Def.name == "Sword" || Equipped.Def.name == "Axe") && f.arc < 360f && KnightFx.Element(f.attrs, out swe);
+            foe.Damage(f.damage * hitMul, f.attrs, true);
+            ElementProcs.Suppress = false;
             if (f.knockback > 0f) foe.Knockback(to, f.knockback);
+            arcHits.Add(foe);
+            if (foe.IsDead) arcKills.Add(wasPoisoned ? -1 : 1);
+            if (foe.IsDead) arcKillPos.Add(foe.transform.position);
+            if (Equipped.Def.name == "Hammer" && blunts++ < 3) ExtraFx.Play("blunt", foe.transform.position, Vector2.one * 0.8f, 0f, 19, false);
         }
 
         // blade sweep from one side of the fan to the other; consecutive swings alternate direction
         col.a = f.arc >= 360f ? 0.55f : 0.75f;
         int sd = f.arc >= 360f ? 1 : swingDir;
-        SwingFx.Spawn(transform, Angle(Face), f.arc, f.reach, col, sd, f.attrs);
+        SwingFx.Spawn(transform, Angle(Face), f.arc, f.reach, col, sd, f.attrs, Equipped.Def.name == "Sword" || Equipped.Def.name == "Axe");
         StartWeaponAnim(1, f.arc >= 360f ? 0.22f : 0.16f, f.arc, sd, f.reach);
         swingDir = -swingDir;
+        ArcElement(f);
     }
 
     // straight line that pierces every enemy in it
     void DoThrust(FunctionDef f, Color col)
     {
         Vector2 pos = transform.position;
+        thrustHits.Clear();
+        Attr se;
+        bool swordSpecial = Equipped.Def.name == "Sword" && KnightFx.Element(f.attrs, out se);
         foreach (FoeController foe in new List<FoeController>(FoeController.All))
         {
             if (foe == null || foe.IsDead) continue;
@@ -810,14 +1260,29 @@ public class HeroController : MonoBehaviour
             float side = Mathf.Abs(Face.x * rel.y - Face.y * rel.x);
             if (along < -foe.radius || along > f.reach + foe.radius) continue;
             if (side > f.width + foe.radius) continue;
+            ElementProcs.Suppress = swordSpecial;
             foe.Damage(f.damage, f.attrs, true);
+            ElementProcs.Suppress = false;
             if (f.knockback > 0f) foe.Knockback(Face, f.knockback);
+            thrustHits.Add(foe);
         }
+        ThrustElement(f);
 
         // sharp spike shooting out from the hero toward the target (wide at the base, needle tip at full reach)
         StartWeaponAnim(2, 0.22f, 0f, 0f, f.reach);
         col.a = 0.85f;
-        if (!BeamFx.Flash(pos + Face * 0.3f, pos + Face * f.reach, col, BeamFx.StyleOf(f.attrs, false), 0.16f, 0.2f))      // a pixel streak shooting out
+        // pixfang: a stab streak for the sword, a flurry of little cuts for the dagger (grey copy tinted by an element)
+        bool elem = ExtraFx.Elemental(f.attrs);
+        string tk = Equipped.Def.name == "Dagger" ? "flurry" : "thrust";
+        if (elem && ExtraFx.Get(tk + "g") != null) tk += "g";
+        if (ExtraFx.Get(tk) != null)
+        {
+            float off = tk.StartsWith("flurry") ? 0.55f : 0.35f;       // starts a little in front of the hero, ends at the reach
+            float s = Mathf.Max(0.3f, f.reach - off) / ExtraFx.Reach(tk);
+            SpriteRenderer th = ExtraFx.Play(tk, pos + Face * off, new Vector2(s, Mathf.Clamp(s, 0.6f, 1.1f)), Angle(Face), 20, false);
+            if (th != null && elem) th.color = Color.Lerp(new Color(col.r, col.g, col.b, 1f), Color.white, 0.25f);
+        }
+        else if (!BeamFx.Flash(pos + Face * 0.3f, pos + Face * f.reach, col, BeamFx.StyleOf(f.attrs, false), 0.16f, 0.2f))      // a pixel streak shooting out
             FadeSprite.Spawn(pos + Face * f.reach * 0.5f, new Vector2(f.reach, f.width * 2.6f), col, 0.14f,
                              SpriteFactory.Spike, Angle(Face), true);
     }
@@ -924,7 +1389,7 @@ public class HeroController : MonoBehaviour
             n++;
             if (!charged)
             {
-                if (PixelFx.Play(Fx.HitSpark, bp, 1.3f, Color.white, 18f, 18) == null)
+                if (ExtraFx.Play("parry", bp, Vector2.one * 0.9f, 0f, 18, false) == null && PixelFx.Play(Fx.HitSpark, bp, 1.3f, Color.white, 18f, 18) == null)
                     FadeSprite.Spawn(bp, Vector2.one * 0.5f, new Color(1f, 1f, 1f, 0.7f), 0.15f, true);
                 Destroy(b.gameObject);
                 DeflectCount = Mathf.Min(DeflectCount + 1, BlocksToReflect);
@@ -941,6 +1406,7 @@ public class HeroController : MonoBehaviour
             }
             Vector2 dir = aim != null ? (Vector2)aim.transform.position - bp : bp - pos;
             b.Reflect(dir, aim, f.damage * 1.5f, f.attrs, col);
+            ExtraFx.Play("parry", bp, Vector2.one * 1.1f, 0f, 18, false);
         }
         if (charged && n > 0) DeflectCount = 0;
         if (n > 0)
@@ -1024,7 +1490,7 @@ public class HeroController : MonoBehaviour
             {
                 // a crackling arcane plasma shot (pixfang), tinted by the element; the old pixel orb if the sheet is missing
                 // a round arcane orb (no tail) while it waits by the hero
-                SpriteRenderer o = ExtraFx.Play(PlainArcane(f) ? "orbc" : "orbg", transform.position, Vector2.one * OrbScale, 0f, 13, true, transform);
+                SpriteRenderer o = ExtraFx.Play(PlainArcane(f) ? (ExtraFx.Get("mmorb") != null ? "mmorb" : "orbc") : "orbg", transform.position, Vector2.one * OrbScale, 0f, 13, true, transform);
                 if (o == null)
                 {
                     o = SpriteFactory.Make("Orb", SpriteFactory.Circle, col, Vector2.one * f.radius * 2.2f, 13, transform).GetComponent<SpriteRenderer>();
@@ -1055,7 +1521,9 @@ public class HeroController : MonoBehaviour
         {
             FoeController t = near[Random.Range(0, near.Count)];
             Vector2 op = orb.transform.position;
-            BoltProjectile b = BoltProjectile.Create(op, op - pos, f.speed, f.damage, f.attrs, f.radius, true, col, 0, 0f, ShotLook.Orb);
+            Vector2 launch = op - pos;
+            if (InsideWall(op, f.radius)) { launch = (Vector2)t.transform.position - pos; op = pos + launch.normalized * 0.3f; }   // an orb in the wall leaves from the hero
+            BoltProjectile b = BoltProjectile.Create(op, launch, f.speed, f.damage, f.attrs, f.radius, true, col, 0, 0f, ShotLook.Orb);
             b.SetHoming(t);
             if (PlainArcane(f)) b.Reskin("plasmac", PlasmaScale, Color.white);        // flies off as a plasma shot, tail and all
             else b.Reskin("plasma", PlasmaScale, Color.Lerp(col, Color.white, 0.2f));
@@ -1067,6 +1535,16 @@ public class HeroController : MonoBehaviour
     }
 
     const float PlasmaScale = 0.85f, OrbScale = 0.75f;
+
+    // true when a solid (non-trigger) collider that isn't an enemy or the hero overlaps p - a wall or a pillar
+    static bool InsideWall(Vector2 p, float r)
+    {
+        Collider2D[] hits = Physics2D.OverlapCircleAll(p, r + 0.05f);
+        if (hits == null) return false;
+        foreach (Collider2D c in hits)
+            if (c != null && !c.isTrigger && c.GetComponent<FoeController>() == null && c.GetComponent<HeroController>() == null) return true;
+        return false;
+    }
     // no element on it: show the pixfang art in its own colors (brighter than a tinted grey copy)
     static bool PlainArcane(FunctionDef f)
     {

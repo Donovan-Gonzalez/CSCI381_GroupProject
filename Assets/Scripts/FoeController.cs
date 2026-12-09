@@ -69,6 +69,67 @@ public class FoeController : MonoBehaviour
     bool frozenLook;                // the stun is a freeze: tinted ice blue
     float fearT;                    // runs away from the hero and doesn't attack (Soul Banner Wail)
     public bool IsStunned { get { return stunT > 0f; } }
+    public bool Frozen { get { return stunT > 0f && frozenLook; } }
+    public bool Poisoned { get { return poisonT > 0f; } }
+    // knight weapon x element counters: sword ice hits (3 = freeze), sword poison stacks (5 = burst)
+    [System.NonSerialized] public int swordIce, venom;
+    float swordIceT;                // the sword's ice shards melt off if the enemy isn't stabbed again for a while
+    bool iceBlock;                  // frozen solid in a block of ice (3rd ice sword thrust): the next hit shatters it
+    float iceFormT;
+    SpriteRenderer iceArt;
+    public const float SwordIceKeep = 4f, IceBlockTime = 3f, IceBlockMul = 3f;
+
+    // the ice sword's thrust: one more shard on this enemy; returns the count (3 = it freezes into a block)
+    public int AddSwordIce()
+    {
+        if (dead || iceBlock) return 0;
+        swordIceT = SwordIceKeep;
+        return ++swordIce;
+    }
+    // shards shown on the enemy by StatusFx: the ice sword's 1-2-3, otherwise 3 while chilled
+    public int IceShards { get { return iceBlock ? 0 : swordIce > 0 ? swordIce : (Chilled ? 3 : 0); } }
+    public bool IceBlocked { get { return iceBlock; } }
+
+    // the 3rd shard: the enemy is frozen solid in a block of ice
+    public void IceBlock()
+    {
+        swordIce = 0;
+        Stun(IceBlockTime, true);
+        if (!Frozen) return;                      // the boss resisted
+        iceBlock = true;
+        ExtraFx.Sheet form = ExtraFx.Get("iceform");
+        iceFormT = form != null ? form.frames.Length / form.fps : 0f;
+        if (iceArt != null) Destroy(iceArt.gameObject);
+        iceArt = ExtraFx.Play(iceFormT > 0f ? "iceform" : "icehold", transform.position, IceScale, 0f, 14, iceFormT <= 0f, transform);
+        if (iceArt != null) iceArt.transform.localPosition = new Vector3(0f, -radius * 0.95f, 0f);
+    }
+    Vector2 IceScale { get { return Vector2.one * Mathf.Clamp(radius / 0.42f, 0.8f, 2.4f); } }
+
+    // the block breaks (struck, or it just thawed)
+    void BreakIce()
+    {
+        if (!iceBlock) return;
+        iceBlock = false;
+        if (iceArt != null) Destroy(iceArt.gameObject);
+        iceArt = null;
+        SpriteRenderer b = ExtraFx.Play("icebreak", (Vector2)transform.position + Vector2.down * radius * 0.95f, IceScale, 0f, 19, false);
+        if (b == null) ExtraFx.Play("shatter", transform.position, Vector2.one * Mathf.Max(0.5f, radius), 0f, 19, false);
+    }
+
+    void UpdateIceBlock(float dt)
+    {
+        if (swordIceT > 0f && (swordIceT -= dt) <= 0f) swordIce = 0;
+        if (!iceBlock) return;
+        if (!Frozen) { BreakIce(); return; }        // thawed out
+        if (iceFormT > 0f && (iceFormT -= dt) <= 0f)
+        {
+            if (iceArt != null) Destroy(iceArt.gameObject);
+            iceArt = ExtraFx.Play("icehold", transform.position, IceScale, 0f, 14, true, transform);
+            if (iceArt != null) iceArt.transform.localPosition = new Vector3(0f, -radius * 0.95f, 0f);
+        }
+    }
+    float brittleT;                 // frozen by the returning ice axe: the next hit does +50%
+    public void Brittle(float t) { brittleT = Mathf.Max(brittleT, t); }
 
     // the boss resists crowd control: after a stun / freeze or a slow it's immune to that kind for BossCcImmunity
     // seconds after it wears off, so it can't be locked down (Rock Spike, Shockwave, ice Soul Drain, ice Curse...)
@@ -212,6 +273,8 @@ public class FoeController : MonoBehaviour
 
         float dt = Time.deltaTime;
         if (slowT > 0f) slowT -= dt;
+        if (brittleT > 0f) brittleT -= dt;
+        UpdateIceBlock(dt);
         if (poisonT > 0f) poisonT -= dt;
         if (critFxCd > 0f) critFxCd -= dt;
         if (shockCd > 0f) shockCd -= dt;
@@ -831,6 +894,20 @@ public class FoeController : MonoBehaviour
         foreach (Attr a in attrs) mult = Mathf.Max(mult, m[(int)a]);   // best attribute counts
         if (attrs.Count == 0) mult = 1f;
 
+        // a frozen enemy struck by an Impact weapon shatters: double damage and the ice breaks;
+        // a brittle one (ice axe) takes +50% from the next hit
+        // a block of ice (ice sword) breaks on the next hit, whatever it is: x3
+        if (iceBlock && Frozen)
+        {
+            mult = Mathf.Max(mult, 1f) * IceBlockMul; stunT = 0f;
+            HudView.Float(above + Vector3.up * 0.35f, "SHATTER!", CombatData.AttrColor(Attr.Frozen));
+            BreakIce();
+        }
+        bool shatter = Frozen && attrs.Contains(Attr.Impact);
+        if (shatter) { mult = Mathf.Max(mult, 1f) * 2f; stunT = 0f; }
+        if (brittleT > 0f) { mult *= 1.5f; brittleT = 0f; shatter = true; }
+        if (shatter) ExtraFx.Play("shatter", transform.position, Vector2.one * Mathf.Max(0.5f, radius), 0f, 19, false);
+
         float final = dmg * mult;
         if (curseT > 0f) final *= 1f + (curseIce ? IceCurseBonus : CurseBonus);
         flash = 0.08f;
@@ -838,7 +915,10 @@ public class FoeController : MonoBehaviour
         if (mult >= 1.9f)
         {
             HudView.Float(above, "WEAK! " + Mathf.RoundToInt(final), new Color(1f, 0.85f, 0.2f));
-            if (critFxCd <= 0f && ExtraFx.Play("crit", transform.position, Vector2.one * Mathf.Max(1f, radius * 2.2f), 0f, 19, false) != null)
+            // the flash points the way the blow came from (away from the hero)
+            Vector2 hd = hero != null ? (Vector2)(transform.position - hero.transform.position) : Vector2.right;
+            float ha = hd.sqrMagnitude > 0.0001f ? Mathf.Atan2(hd.y, hd.x) * Mathf.Rad2Deg : 0f;
+            if (critFxCd <= 0f && ExtraFx.Play("crit", transform.position, Vector2.one * Mathf.Max(1f, radius * 2.2f), ha, 19, false) != null)
                 critFxCd = 0.3f;          // a weak-spot hit flashes (not more than ~3 times a second per enemy)
         }
         else if (mult <= 0.5f) HudView.Float(above, "TOUGH " + Mathf.RoundToInt(final), new Color(0.7f, 0.7f, 0.75f));
