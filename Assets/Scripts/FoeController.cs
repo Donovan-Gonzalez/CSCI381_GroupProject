@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-public enum FoeType { Brute, Archer, Mage, Boss }
+public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger }
 
 // Every enemy has an obvious strength (resists an attribute) and an exploitable weakness.
 //   Brute : armored       -> resists SLASH,    weak to PUNCTURE   (slow, melee contact)
@@ -145,6 +145,10 @@ public class FoeController : MonoBehaviour
 
     const float ArcherWindup = 0.35f;
     const float MageWindup = 0.9f;
+    const float ChargeWindup = 0.6f;
+    const float ChargeSpeed = 15f, ChargeDuration = 0.55f, ChargeRange = 6.5f;
+    const float ChargeCooldown = 1.8f, WallStun = 1.5f;
+    float chargeT;
 
     void OnEnable() { All.Add(this); }
     void OnDisable() { All.Remove(this); }
@@ -162,6 +166,10 @@ public class FoeController : MonoBehaviour
                 m[(int)Attr.Puncture] = 0.4f; m[(int)Attr.Fire] = 2f; break;
             case FoeType.Mage:
                 m[(int)Attr.Fire] = 0.4f; m[(int)Attr.Slash] = 2f; break;
+            case FoeType.SkeletonSwarm:
+                m[(int)Attr.Puncture] = 0.4f; m[(int)Attr.Impact] = 2f; break;
+            case FoeType.Charger:
+                m[(int)Attr.Impact] = 0.4f; m[(int)Attr.Frozen] = 2f; break;
             case FoeType.Boss:
                 m[(int)Attr.Slash] = 0.5f; m[(int)Attr.Puncture] = 0.5f; m[(int)Attr.Fire] = 0.5f; m[(int)Attr.Frozen] = 0.7f; m[(int)Attr.Impact] = 0.5f;
                 m[(int)Attr.Shock] = 0.6f; m[(int)Attr.Poison] = 0.6f; m[(int)Attr.Void] = 0.6f;
@@ -193,6 +201,12 @@ public class FoeController : MonoBehaviour
                 hp = 36f; speed = 2.9f; radius = 0.40f; baseColor = new Color(0.30f, 0.70f, 0.42f); rb.mass = 1f; break;
             case FoeType.Mage:
                 hp = 32f; speed = 1.4f; radius = 0.40f; baseColor = new Color(0.63f, 0.40f, 0.91f); rb.mass = 1f; break;
+            case FoeType.SkeletonSwarm:
+                hp = 14f; speed = 3.7f; radius = 0.28f; baseColor = new Color(0.87f, 0.84f, 0.75f); rb.mass = 0.6f; break;
+            case FoeType.Charger:
+                hp = 65f; speed = 2.2f; radius = 0.62f; baseColor = new Color(1f, 0.68f, 0.44f); rb.mass = 6f;
+                rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+                break;
             default:
                 hp = 420f; speed = 1.8f; radius = 1.3f; baseColor = new Color(0.92f, 0.92f, 0.95f); rb.mass = 30f; break;
         }
@@ -200,19 +214,25 @@ public class FoeController : MonoBehaviour
         col.radius = radius;
         shootT = Random.Range(0.8f, 1.8f);
 
-        int tileId = t == FoeType.Brute ? SpriteFactory.TileBrute
-                   : t == FoeType.Archer ? SpriteFactory.TileArcher
-                   : t == FoeType.Mage ? SpriteFactory.TileMage : SpriteFactory.TileBoss;
+        int tileId = t == FoeType.Archer ? SpriteFactory.TileArcher
+                   : t == FoeType.Mage ? SpriteFactory.TileMage
+                   : t == FoeType.Boss || t == FoeType.SkeletonSwarm ? SpriteFactory.TileBoss : SpriteFactory.TileBrute;
         Sprite foeTile = SpriteFactory.Tile(tileId);
         if (foeTile != null) baseColor = Color.Lerp(Color.white, baseColor, 0.75f); // keep a class tint on the beige tile
         bodySr = SpriteFactory.Make("Body", foeTile != null ? foeTile : SpriteFactory.Circle, baseColor,
                                     Vector2.one * radius * (foeTile != null ? 2.6f : 2f), 10, transform)
                               .GetComponent<SpriteRenderer>();
         // Pixel Crawler sprite (animated, faces the hero). Stays white so the art keeps its own colors; hits flash red.
-        if (PixelArt.DressFoe(bodySr, t)) { baseColor = Color.white; flashColor = new Color(1f, 0.5f, 0.5f); gameObject.AddComponent<StatusFx>().Setup(this); }
+        if (PixelArt.DressFoe(bodySr, t))
+        {
+            if (t != FoeType.Charger) baseColor = Color.white;
+            bodySr.color = baseColor;
+            flashColor = new Color(1f, 0.5f, 0.5f);
+            gameObject.AddComponent<StatusFx>().Setup(this);
+        }
 
         // telegraphs (hidden until the enemy winds up a shot)
-        if (t == FoeType.Archer)
+        if (t == FoeType.Archer || t == FoeType.Charger)
         {
             aimLine = SpriteFactory.Make("AimLine", SpriteFactory.Square, new Color(1f, 0.9f, 0.3f, 0.55f), new Vector2(1f, 0.05f), 8, transform)
                                    .GetComponent<SpriteRenderer>();
@@ -246,7 +266,7 @@ public class FoeController : MonoBehaviour
                 hat.transform.localPosition = new Vector3(0f, radius * 0.6f, 0f);
                 hat.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
                 break;
-            default:
+            case FoeType.Boss:
                 auraSr = SpriteFactory.Make("Aura", SpriteFactory.Circle, Color.white, Vector2.one * radius * 2.6f, 9, transform)
                                       .GetComponent<SpriteRenderer>();
                 if (foeTile == null)
@@ -324,6 +344,15 @@ public class FoeController : MonoBehaviour
                 case FoeType.Brute:
                     vel = dir * speed;
                     TryContact(pos, dist, 12f, 0.8f);
+                    break;
+
+                case FoeType.SkeletonSwarm:
+                    vel = dir * speed;
+                    TryContact(pos, dist, 5f, 0.8f);
+                    break;
+
+                case FoeType.Charger:
+                    vel = UpdateCharge(pos, dir, dist, dt);
                     break;
 
                 case FoeType.Archer:
@@ -424,7 +453,9 @@ public class FoeController : MonoBehaviour
         }
         else rb.linearVelocity = vel * (slowT > 0f ? 0.4f : 1f) * (poisonT > 0f ? ElementProcs.PoolSlow : 1f);
 
-        if (flash > 0f) bodySr.color = flashColor;
+        if (type == FoeType.Charger && windingUp)
+            bodySr.color = Mathf.Repeat((ChargeWindup - windupT) * 10f, 1f) < 0.5f ? Color.white : baseColor;
+        else if (flash > 0f) bodySr.color = flashColor;
         else if (stunT > 0f) bodySr.color = frozenLook ? Color.Lerp(baseColor, new Color(0.6f, 0.9f, 1f), 0.75f)
                                                         : Color.Lerp(baseColor, new Color(0.55f, 0.55f, 0.6f), 0.6f);
         else if (fearT > 0f) bodySr.color = Color.Lerp(baseColor, new Color(0.35f, 0.2f, 0.45f), 0.5f + 0.2f * Mathf.Sin(Time.time * 18f));
@@ -440,6 +471,64 @@ public class FoeController : MonoBehaviour
             Color a = CombatData.AttrColor(BossWeak[phase]);
             a.a = 0.35f + 0.15f * Mathf.Sin(Time.time * 6f);   // pulsing aura = the current weak point
             auraSr.color = a;
+        }
+    }
+
+    Vector2 UpdateCharge(Vector2 pos, Vector2 dir, float dist, float dt)
+    {
+        if (windingUp)
+        {
+            windupT -= dt;
+            if (windupT > 0f)
+            {
+                DrawAimLine(ChargeSpeed * ChargeDuration, 1f - windupT / ChargeWindup);
+                return Vector2.zero;
+            }
+
+            windingUp = false;
+            aimLine.enabled = false;
+            chargeT = ChargeDuration;
+            contactCd = 0f;
+        }
+
+        if (chargeT > 0f)
+        {
+            TryContact(pos, dist, 18f, 0.8f);
+            chargeT -= dt;
+            if (chargeT <= 0f) shootT = ChargeCooldown;
+            else return lockedAim * ChargeSpeed;
+        }
+
+        shootT -= dt;
+        if (shootT <= 0f && dist <= ChargeRange && knockT <= 0f)
+        {
+            windingUp = true;
+            windupT = ChargeWindup;
+            lockedAim = dir;
+            aimLine.enabled = true;
+            DrawAimLine(ChargeSpeed * ChargeDuration, 0f);
+            return Vector2.zero;
+        }
+
+        TryContact(pos, dist, 9f, 0.8f);
+        return dir * speed;
+    }
+
+    void OnCollisionEnter2D(Collision2D collision) { CheckChargeImpact(collision); }
+    void OnCollisionStay2D(Collision2D collision) { CheckChargeImpact(collision); }
+
+    void CheckChargeImpact(Collision2D collision)
+    {
+        if (chargeT <= 0f || IsStunned || dead || RoomDirector.State != GState.Playing) return;
+        if (!RoomDirector.Instance.IsDungeonWall(collision.collider)) return;
+
+        for (int i = 0; i < collision.contactCount; i++)
+        {
+            if (Vector2.Dot(lockedAim, collision.GetContact(i).normal) >= -0.05f) continue;
+            CancelWindup();
+            Stun(WallStun);
+            rb.linearVelocity = Vector2.zero;
+            return;
         }
     }
 
@@ -463,14 +552,18 @@ public class FoeController : MonoBehaviour
         return o;
     }
 
-    // stretches the Archer's aim line from the archer along the locked aim
+    // stretches the telegraph along the locked aim
     void ShowAimLine(float dist)
     {
-        float len = Mathf.Min(dist + 1f, 11f);
+        DrawAimLine(Mathf.Min(dist + 1f, 11f), 1f - windupT / ArcherWindup);
+    }
+
+    void DrawAimLine(float len, float progress)
+    {
         aimLine.transform.localPosition = (Vector3)(lockedAim * (len / 2f));
         aimLine.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(lockedAim.y, lockedAim.x) * Mathf.Rad2Deg);
         aimLine.transform.localScale = new Vector3(len, 0.05f, 1f);
-        aimLine.color = new Color(1f, 0.9f, 0.3f, 0.35f + 0.4f * (1f - windupT / ArcherWindup));
+        aimLine.color = new Color(1f, 0.9f, 0.3f, 0.35f + 0.4f * progress);
     }
 
     // heavy melee hits push the enemy back a bit (the boss doesn't budge, brutes only half as far)
@@ -528,6 +621,11 @@ public class FoeController : MonoBehaviour
     public void Knockback(Vector2 dir, float push)
     {
         if (dead || type == FoeType.Boss || dir.sqrMagnitude < 0.0001f) return;
+        if (type == FoeType.Charger)
+        {
+            if (IsStunned) return;
+            CancelWindup();
+        }
         if (type == FoeType.Brute) push *= 0.5f;
         knockVel = dir.normalized * push;
         knockT = 0.12f;
@@ -661,8 +759,9 @@ public class FoeController : MonoBehaviour
 
     void CancelWindup()
     {
-        if (!windingUp) return;
+        if (!windingUp && chargeT <= 0f) return;
         windingUp = false;
+        chargeT = 0f;
         if (aimLine != null) aimLine.enabled = false;
         if (castRing != null) castRing.enabled = false;
         shootT = Mathf.Max(shootT, 0.8f);
