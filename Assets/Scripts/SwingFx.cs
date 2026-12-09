@@ -22,7 +22,8 @@ public class SwingFx : MonoBehaviour
     float reachNow;
 
     // faceAngle: where the swing is aimed (degrees). dir alternates so consecutive swings go back and forth.
-    public static void Spawn(Transform parent, float faceAngle, float arc, float reach, Color color, int dir, List<Attr> attrs = null)
+    // vividFire: the sword's fire swing - a two-tone (yellow + orange-red) flame slash instead of the tinted one
+    public static void Spawn(Transform parent, float faceAngle, float arc, float reach, Color color, int dir, List<Attr> attrs = null, bool vividFire = false)
     {
         GameObject go = new GameObject("SwingFx");
         go.transform.SetParent(parent, false);
@@ -59,8 +60,36 @@ public class SwingFx : MonoBehaviour
                 fx.fan.transform.localScale = new Vector3(sc.x, -sc.y, sc.z);
             }
         }
+        // pixfang sword slash: one crescent swung at the target (four around for a full spin); the tip sparks stay
+        if (fx.pixel && ExtraFx.Get("slash") != null)
+        {
+            bool elem = ExtraFx.Elemental(attrs);
+            string key = elem && ExtraFx.Get("slashg") != null ? "slashg" : "slash";
+            if (vividFire && attrs != null && attrs.Contains(Attr.Fire) && ExtraFx.Get("slashfire") != null) key = "slashfire";
+            Color tint = Color.Lerp(new Color(color.r, color.g, color.b, 1f), Color.white, 0.25f);
+            if (arc >= 360f && ExtraFx.Get("spinring") != null)
+            {
+                // a full spin: one round blade ring sweeping all the way around, just inside the reach
+                string rk = elem && ExtraFx.Get("spinringg") != null ? "spinringg" : "spinring";
+                float rs = reach * 2f * SpinFit;
+                SpriteRenderer ring = ExtraFx.Play(rk, parent.position, new Vector2(rs, fx.dir < 0 ? -rs : rs), faceAngle, 20, false, parent);
+                if (ring != null && rk == "spinringg") ring.color = tint;
+            }
+            else
+            {
+                float s = reach / SlashRadius * SlashFit;
+                SpriteRenderer sl = ExtraFx.Play(key, parent.position, new Vector2(s, fx.dir < 0 ? -s : s), faceAngle - SlashBulge, 20, false, parent);
+                if (sl != null && key == "slashg") sl.color = tint;
+            }
+            fx.fan.enabled = false;
+        }
         fx.Apply();
     }
+
+    const float SlashRadius = 0.75f;     // the crescent's radius in the sheet (world units at scale 1)
+    const float SlashBulge = -2.5f;      // which way the crescent's outer edge faces in the sheet (degrees)
+    const float SlashFit = 0.7f;         // the art's glow and sparks reach past the blade: shrink so the blade matches the hit range
+    const float SpinFit = 0.85f;
 
     void Update()
     {

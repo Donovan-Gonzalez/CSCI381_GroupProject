@@ -30,7 +30,9 @@ public class SpiritGhost : MonoBehaviour
     Sprite[] stormFrames;    // Storm: [0] the demon, [1] the demon with its outline lit up (flashed with each spark)
     float flashT;
     const float FrostSize = 1.5f, ThrallSize = 0.75f;     // summoned ice demons are big; the ones raised from corpses are small
-    const float BallSize = 1.4f;                          // the storm spirit as a ball of lightning (its sparks reach out past the core)
+    const float BallSize = 1.4f;
+    const float WraithSize = 1.05f;
+    float wispT;                          // the storm spirit as a ball of lightning (its sparks reach out past the core)
 
     public static int Count(Kind k)
     {
@@ -55,10 +57,11 @@ public class SpiritGhost : MonoBehaviour
         // wailing ghost (no element) / fire demon / ice demon / viper / crackling demon (pixel art sheets);
         // the code-drawn skull / ice wraith / atlas ghost if a sheet is missing
         string sheet = k == Kind.Bomber ? "spirit_fire" : k == Kind.Frost || k == Kind.Thrall ? "spirit_ice"
+                     : k == Kind.Soldier ? "spirit_wraith"                                 // a hooded wraith, its tail streaming
                      : k == Kind.Viper ? "spirit_poison"
                      : k == Kind.Storm ? (ExtraFx.Get("ballzap") != null ? "ballzap" : "spirit_shock") : null;   // storm: a ball of lightning
         bool ball = sheet == "ballzap";
-        float px = k == Kind.Frost ? FrostSize : k == Kind.Thrall ? ThrallSize : ball ? BallSize : 1f;
+        float px = k == Kind.Frost ? FrostSize : k == Kind.Thrall ? ThrallSize : ball ? BallSize : k == Kind.Soldier ? WraithSize : 1f;
         g.drawn = sheet != null && g.DressSheet(sheet, px, k != Kind.Storm || ball);
         g.facesRight = false;                                 // every picture (demons and the viper's head) looks left
         if (k == Kind.Storm && g.drawn && !ball) g.stormFrames = ExtraFx.Get(sheet).frames;
@@ -130,6 +133,16 @@ public class SpiritGhost : MonoBehaviour
                 flashT -= dt;
                 sr.sprite = stormFrames[flashT > 0f && stormFrames.Length > 1 ? 1 : 0];
             }
+        }
+
+        // the wraith leaves a thin trail of dark mist behind its tail
+        if (kind == Kind.Soldier && drawn && (wispT -= dt) <= 0f)
+        {
+            wispT = 0.06f;
+            Vector2 back = new Vector2(lookRight ? -1f : 1f, 0f);
+            Vector2 tail = p + back * 0.25f + Vector2.down * 0.3f + Random.insideUnitCircle * 0.08f;
+            PixelFx.Dot(tail, back * 0.5f + Vector2.up * 0.15f, 0f, Random.Range(0.35f, 0.55f),
+                        new Color(0.3f, 0.4f, 0.4f, 0.55f), new Color(0.12f, 0.12f, 0.18f, 0f), 0.13f, 0.04f);
         }
 
         // ice thralls slow everything around them

@@ -107,12 +107,34 @@ public class BoltProjectile : MonoBehaviour
 
         rb.linearVelocity = dir * speed;
         b.baseScale = vis.transform.localScale;
+        b.look = look;
+        // the hero's arrows and bullets: pixfang arrow / bullet tracer (the element trail stays)
+        if (friendly && look == ShotLook.Arrow) b.Reskin("arrow", 1.3f, Color.white);
+        else if (friendly && look == ShotLook.Bullet) b.Reskin("tracer", 0.55f, Color.white);
+        // thrown / shot weapons carrying an element shed that element's particles as they fly (easier to see than the trail)
+        b.elemTrail = friendly && look != ShotLook.Orb && ExtraFx.Elemental(attrs);
         return b;
     }
 
     // swap the shot's picture (Homerun ice fan: ice shards). turn = rotation so the picture's front points along the flight
     // swaps the picture for an animated pixfang sheet (head first, keeps pointing where it flies - homing shots curve)
     bool faceFlight;
+    ShotLook look;
+    bool elemTrail;
+    float elemT;
+
+    void ElementTrail(float dt)
+    {
+        if ((elemT -= dt) > 0f) return;
+        elemT = 0.025f;
+        Vector2 p = (Vector2)transform.position + Random.insideUnitCircle * 0.08f;
+        Vector2 back = -rb.linearVelocity.normalized * 0.6f;
+        if (attrs.Contains(Attr.Fire)) PixelFx.Embers(p, 1, 0.1f);
+        else if (attrs.Contains(Attr.Frozen)) { PixelFx.Frost(p, 1, 0.05f); PixelFx.Dot(p, back, 0f, 0.35f, new Color(0.85f, 0.97f, 1f), new Color(0.5f, 0.8f, 1f, 0f), 0.09f, 0.03f); }
+        else if (attrs.Contains(Attr.Shock)) PixelFx.Dot(p, Random.insideUnitCircle * 2.5f, 0f, 0.15f, Color.white, new Color(1f, 0.95f, 0.45f, 0f), 0.1f, 0.02f);
+        else if (attrs.Contains(Attr.Poison)) PixelFx.Dot(p, new Vector2(0f, -0.5f), -2f, 0.4f, new Color(0.7f, 1f, 0.35f), new Color(0.3f, 0.65f, 0.1f, 0f), 0.1f, 0.04f);
+        else if (attrs.Contains(Attr.Void)) PixelFx.Dot(p, back, 0f, 0.4f, ElementProcs.VoidColor, new Color(0.1f, 0.05f, 0.2f, 0f), 0.12f, 0.03f);
+    }
     public void Reskin(string sheet, float scale, Color tint)
     {
         Vector2 v = rb.linearVelocity;
@@ -122,6 +144,32 @@ public class BoltProjectile : MonoBehaviour
         if (visual != null) Destroy(visual.gameObject);
         visual = sr2.transform;
         baseScale = visual.localScale;
+        faceFlight = true;
+    }
+
+    // the Sword Wave: a crescent with trailing arms in three layers - a dark body and a light band in the element's
+    // colour, and a white core - so one picture works for every element (white when it has none)
+    public void WaveSkin(Color col, float scale)
+    {
+        if (ExtraFx.Get("wave_body") == null) return;
+        Transform box = new GameObject("WaveVis").transform;
+        box.SetParent(transform, false);
+        string[] keys = { "wave_body", "wave_light", "wave_core" };
+        Color[] cols = { col, Color.Lerp(col, Color.white, 0.55f), Color.white };
+        for (int i = 0; i < 3; i++)
+        {
+            SpriteRenderer sr = ExtraFx.Play(keys[i], transform.position, Vector2.one, 0f, 15 + i, true, box);
+            if (sr == null) continue;
+            sr.color = cols[i];
+            FxLoop l = sr.GetComponent<FxLoop>();
+            if (l != null) l.FromStart();                      // the three layers animate in step
+        }
+        box.localScale = Vector3.one * scale;
+        Vector2 v = rb.linearVelocity;
+        box.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg);
+        if (visual != null) Destroy(visual.gameObject);
+        visual = box;
+        baseScale = box.localScale;
         faceFlight = true;
     }
 
@@ -196,7 +244,7 @@ public class BoltProjectile : MonoBehaviour
         return damage * (1f + (growth - 1f) * k);
     }
 
-    public static void SpawnBoomerang(Vector2 pos, Vector2 dir, float speed, float damage, List<Attr> attrs, float radius,
+    public static BoltProjectile SpawnBoomerang(Vector2 pos, Vector2 dir, float speed, float damage, List<Attr> attrs, float radius,
                                       Color color, float range, Transform owner)
     {
         BoltProjectile b = Create(pos, dir, speed, damage, attrs, radius, true, color, 999, 0f, ShotLook.Axe);
@@ -204,6 +252,23 @@ public class BoltProjectile : MonoBehaviour
         b.outDist = range;
         b.owner = owner;
         b.life = 6f;
+        return b;
+    }
+
+    // hooks for weapon x element specials (KnightFx): per enemy hit, every frame in flight, when the axe turns, when it ends
+    public System.Action<BoltProjectile, FoeController> onHitFoe;
+    public bool noProcs;          // a knight special handles this shot's element itself (no generic chain / pool / black hole)
+    public System.Action<BoltProjectile, float> onFly;
+    public System.Action<BoltProjectile> onTurn, onEnd;
+    public bool Returning { get { return returning; } }
+    public Vector2 Velocity { get { return rb.linearVelocity; } }
+    bool ended;
+    public void End()
+    {
+        if (ended) return;
+        ended = true;
+        if (onEnd != null) onEnd(this);
+        Destroy(gameObject);
     }
 
     void Update()
@@ -214,6 +279,8 @@ public class BoltProjectile : MonoBehaviour
         if (spin && visual != null) visual.Rotate(0f, 0f, -900f * dt);
 
         flown += speed * dt;
+        if (elemTrail) ElementTrail(dt);
+        if (onFly != null) { onFly(this, dt); if (ended) return; }
         if (poolRadius > 0f && (dripT -= dt) <= 0f)
         {
             dripT = 0.07f;
@@ -252,11 +319,12 @@ public class BoltProjectile : MonoBehaviour
         }
 
         life -= dt;
-        if (life <= 0f) Destroy(gameObject);
+        if (life <= 0f) End();
     }
 
     void StartReturn()
     {
+        if (onTurn != null) { onTurn(this); if (ended) return; }
         returning = true;
         alreadyHit.Clear();          // the axe can hit the same enemy again on the way back
     }
@@ -282,17 +350,22 @@ public class BoltProjectile : MonoBehaviour
                 }
 
                 float dmg = CurrentDamage();
+                ElementProcs.Suppress = noProcs;
                 foe.Damage(dmg, attrs);
-                PixelFx.Play(Fx.HitSpark, transform.position, 0.8f, Color.white, 16f, 18);
+                ElementProcs.Suppress = false;
+                Vector2 hv = rb.linearVelocity;
+                if (look != ShotLook.Bullet || ExtraFx.Play("bulhit", transform.position, Vector2.one * 0.6f, Mathf.Atan2(hv.y, hv.x) * Mathf.Rad2Deg + 180f, 18, false) == null)
+                    PixelFx.Play(Fx.HitSpark, transform.position, 0.8f, Color.white, 16f, 18);
                 if (splash > 0f) Splash(foe, dmg);
                 if (poolRadius > 0f) PoisonPool.Spawn(transform.position, poolRadius, poolLife);
+                if (onHitFoe != null) onHitFoe(this, foe);
                 if (pierce > 0) { pierce--; damage *= falloff; }
-                else Destroy(gameObject);
+                else End();
             }
             else if (other.GetComponent<HeroController>() == null && other.GetComponent<RockPillar>() == null)   // the hero's own pillars don't block the hero's shots
             {
                 if (boomerang) { if (!returning) StartReturn(); }   // bounce off the wall and come back
-                else Destroy(gameObject);                          // hit a wall
+                else End();                                        // hit a wall
             }
         }
         else

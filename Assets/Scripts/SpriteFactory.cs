@@ -223,6 +223,36 @@ public static class SpriteFactory
         }
     }
 
+    static Sprite needle;
+
+    // A thin bar with sharp points at both ends (the knight's black void line, the shock thrust's white streak).
+    // 1x1 at scale 1: stretch x to the length, y to the thickness. The points take the last 14% at each end.
+    public static Sprite Needle
+    {
+        get
+        {
+            if (needle != null) return needle;
+            const int w = 128, h = 32;
+            Texture2D tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Bilinear;
+            tex.wrapMode = TextureWrapMode.Clamp;
+            Color32[] px = new Color32[w * h];
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    float u = (x + 0.5f) / w;
+                    float v = Mathf.Abs((y + 0.5f) / h - 0.5f) * 2f;
+                    float halfW = Mathf.Clamp01(Mathf.Min(u, 1f - u) / 0.14f);
+                    float a = Mathf.Clamp01((halfW - v) * h * 0.5f);
+                    px[y * w + x] = new Color32(255, 255, 255, (byte)(a * 255f));
+                }
+            tex.SetPixels32(px);
+            tex.Apply();
+            needle = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), w);
+            return needle;
+        }
+    }
+
     // a moon-crescent bulging toward +x (used by the Sword Wave)
     public static Sprite Crescent
     {
