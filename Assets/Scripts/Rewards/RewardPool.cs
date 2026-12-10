@@ -4,31 +4,54 @@ using UnityEngine;
 // Every reward in the game, and how to roll one.
 public static class RewardPool
 {
-    // weight of each tier (index = tier, 0 unused). Bigger = more common when a roll covers several tiers.
-    public static readonly int[] TierWeight = { 0, 70, 30, 60, 40, 100 };
-
-    // add a reward = add a line here
-    static readonly List<Reward> all = new List<Reward>
+    // weight of each tier. Bigger = more common when a roll covers several tiers.
+    public static readonly Dictionary<Tier, int> TierWeight = new Dictionary<Tier, int>
     {
-        new HealReward(25f),
-        new MaxHpReward(20f),
-        new DamageBuffReward(20f),
+        { Tier.Heal, 70 },
+        { Tier.Buff, 30 },
+        { Tier.Function, 60 },
+        { Tier.Element, 40 },
+        { Tier.Weapon, 100 },
     };
 
-    // one reward from tiers minTier..maxTier, or null if there is nothing left to give
-    public static Reward Roll(int minTier, int maxTier, HeroController hero)
+    // add a reward = add a line here
+    static readonly List<Reward> all = Build();
+
+    static List<Reward> Build()
     {
-        List<int> tiers = new List<int>();
-        for (int t = minTier; t <= maxTier; t++)
+        List<Reward> list = new List<Reward>
+        {
+            new HealReward(25f),
+            new MaxHpReward(20f),
+            new DamageBuffReward(20f),
+        };
+        // Function: every learnable action of every weapon (action 0 is the default, so start at 1)
+        for (int w = 0; w < CombatData.Weapons.Length; w++)
+            for (int a = 1; a < CombatData.Weapons[w].actions.Length; a++)
+                list.Add(new FunctionReward(w, a));
+        // Element: every element
+        for (int e = 0; e < CombatData.ElementNames.Length; e++)
+            list.Add(new ElementReward(e));
+        // Weapon: every weapon (CanGive keeps it to your class's weapons you don't own)
+        for (int w = 0; w < CombatData.Weapons.Length; w++)
+            list.Add(new WeaponReward(w));
+        return list;
+    }
+
+    // one reward from tiers minTier..maxTier, or null if there is nothing left to give
+    public static Reward Roll(Tier minTier, Tier maxTier, HeroController hero)
+    {
+        List<Tier> tiers = new List<Tier>();
+        for (Tier t = minTier; t <= maxTier; t++)
             if (Options(t, hero).Count > 0) tiers.Add(t);
         if (tiers.Count == 0) return null;
 
-        int tier = Pick(tiers, t => TierWeight[t]);
+        Tier tier = Pick(tiers, t => TierWeight[t]);
         return Pick(Options(tier, hero), r => r.weight);
     }
 
     // every reward in this tier the hero can still get
-    static List<Reward> Options(int tier, HeroController hero)
+    static List<Reward> Options(Tier tier, HeroController hero)
     {
         List<Reward> list = new List<Reward>();
         foreach (Reward r in all)

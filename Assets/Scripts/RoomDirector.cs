@@ -51,6 +51,7 @@ public class RoomDirector : MonoBehaviour
         public string title;
         public string desc;
         public System.Action apply;    // null = "keep what you have"
+        public string icon;            // weapon name for the card's icon (null = use the title)
     }
 
     public static RoomDirector Instance { get; private set; }
@@ -958,12 +959,9 @@ public class RoomDirector : MonoBehaviour
         }
         else
         {
-            SetDoor(true);                               // room cleared -> unlock the door and heal a bit
-            Hero.Heal(15f);
+            SetDoor(true);                               // room cleared -> unlock the door
             HudView.Float(Hero.transform.position + Vector3.up * 1.6f, "DOOR UNLOCKED", new Color(0.5f, 1f, 0.6f));
-            if (Rooms[RoomIndex].side) { SpawnChest(); return; }     // optional room: a chest instead of the normal reward
-            rewardPending = true;
-            Invoke("RoomReward", 0.6f);
+            if (Rooms[RoomIndex].side) Chest.Spawn(foe.transform.position, Tier.Element, Tier.Element);     // side room: the last enemy drops an element chest
         }
     }
 
@@ -987,6 +985,26 @@ public class RoomDirector : MonoBehaviour
         SetState(options.Count > 0 ? GState.Reward : after);
     }
 
+    // one reward (chest / boss): Heal is given quietly; anything else opens the reward screen to tell the player.
+    // Rewards with AskFirst (weapon functions) show Apply / Skip; the rest are given right away and show OK.
+    public void ShowReward(Reward r, GState after = GState.Playing)
+    {
+        if (r.tier == Tier.Heal) { r.Give(Hero); return; }
+        List<RewardOption> opts = new List<RewardOption>();
+        if (r.AskFirst)
+        {
+            opts.Add(new RewardOption { title = "Apply", desc = r.desc, apply = () => r.Give(Hero), icon = r.icon });
+            opts.Add(new RewardOption { title = "Skip", desc = "Keep what you have.", apply = null, icon = r.icon });
+        }
+        else
+        {
+            r.Give(Hero);
+            opts.Add(new RewardOption { title = "OK", desc = r.desc, apply = null, icon = r.icon });
+        }
+        OfferReward("REWARD  -  " + r.title.ToUpper(), r.tier + " reward", opts, after);
+    }
+
+    // (no longer called: main rooms give no reward screen now - see ShowReward / Chest)
     // room 1 -> an ACTION for the primary weapon, rooms 2 and 3 -> an ELEMENT
     void RoomReward()
     {
@@ -1053,41 +1071,22 @@ public class RoomDirector : MonoBehaviour
         }
     }
 
-    // stage boss -> pick a SECONDARY weapon from the class's other weapons (then the next stage, or the win screen after the last one)
+    // stage boss -> ONE Weapon-tier reward on the reward screen, then the next stage (or the win screen after the last one)
     void BossCleared()
     {
         if (State != GState.Playing || Hero == null) return;
         bool lastStage = Stage >= StageCount;
         EarnedWeapon = null;                     // (the win screen only mentions a weapon from THIS boss)
 
-        List<RewardOption> opts = new List<RewardOption>();
-        foreach (int id in Hero.Character.weapons)
-        {
-            if (Hero.HasWeapon(id)) continue;
-            int wid = id;
-            WeaponDef wd = CombatData.Weapons[wid];
-            opts.Add(new RewardOption
-            {
-                title = wd.name,
-                desc = wd.blurb,
-                apply = () => { Hero.AddWeapon(wid); EarnedWeapon = wd.name; }
-            });
-        }
-        if (opts.Count == 0 && !lastStage)       // every weapon owned already: a placeholder boss reward (Devaun: swap for the real ones)
-        {
-            opts.Add(new RewardOption { title = "Full Heal", desc = "Restores all of your health.", apply = () => Hero.Heal(Hero.maxHp) });
-            opts.Add(new RewardOption { title = "Vitality Charm", desc = "+20 max health for the rest of the run, and heals 20.", apply = () => { Hero.maxHp += 20f; Hero.Heal(20f); } });
-        }
+        Reward r = RewardPool.Roll(Tier.Weapon, Tier.Weapon, Hero);
+        if (r is WeaponReward) EarnedWeapon = r.title;
+        if (r != null) ShowReward(r, lastStage ? GState.Win : GState.Playing);
+        else if (lastStage) SetState(GState.Win);        // nothing left to give
 
-        string title = lastStage ? "STAGE CLEARED  -  CHOOSE A SECONDARY WEAPON" : "STAGE " + Stage + " CLEARED  -  CHOOSE A REWARD";
-        string sub = opts.Count > 0 && opts[0].title == "Full Heal"
-            ? "Stage " + (Stage + 1) + " is next."
-            : "Switch weapons with " + HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys() + ". It starts with its default action and keeps your elements.";
-        OfferReward(title, sub, opts, lastStage ? GState.Win : GState.Playing);
         if (!lastStage)
         {
-            if (State == GState.Reward) advanceAfterReward = true;     // start the next stage once the reward is picked
-            else NextStage();                                          // (nothing to pick)
+            if (State == GState.Reward) advanceAfterReward = true;     // start the next stage once the reward is closed
+            else NextStage();                                          // (nothing to show)
         }
     }
 

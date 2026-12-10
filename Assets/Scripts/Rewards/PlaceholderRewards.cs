@@ -1,34 +1,34 @@
 // Placeholder rewards so the pool has something to roll. Swap for the real ones later.
 
-public class HealReward : Reward          // tier 1
+public class HealReward : Reward          // Heal
 {
     readonly float amount;
     public HealReward(float amount)
     {
         this.amount = amount;
-        tier = 1; title = "Health Orb"; desc = "Restores " + amount + " health.";
+        tier = Tier.Heal; title = "Health Orb"; desc = "Restores " + amount + " health.";
     }
     public override void Give(HeroController hero) { hero.Heal(amount); }
 }
 
-public class MaxHpReward : Reward         // tier 2 (buff)
+public class MaxHpReward : Reward         // Buff
 {
     readonly float amount;
     public MaxHpReward(float amount)
     {
         this.amount = amount;
-        tier = 2; title = "Vitality Charm"; desc = "+" + amount + " max health for the rest of the run.";
+        tier = Tier.Buff; title = "Vitality Charm"; desc = "+" + amount + " max health for the rest of the run.";
     }
     public override void Give(HeroController hero) { hero.maxHp += amount; hero.Heal(amount); }
 }
 
-public class DamageBuffReward : Reward    // tier 2 (buff) - test
+public class DamageBuffReward : Reward    // Buff - test
 {
     readonly float percent;
     public DamageBuffReward(float percent)
     {
         this.percent = percent;
-        tier = 2; title = "Sharpened Edge"; desc = "+" + percent + "% damage for the rest of the run.";
+        tier = Tier.Buff; title = "Sharpened Edge"; desc = "+" + percent + "% damage for the rest of the run.";
     }
     public override void Give(HeroController hero) { hero.damageMul += percent / 100f; }
 }

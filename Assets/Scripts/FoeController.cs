@@ -1609,7 +1609,7 @@ public class FoeController : MonoBehaviour
             if (PixelFx.Available) PixelFx.DustPuff(transform.position, radius * 2.8f);
             else FadeSprite.Spawn(transform.position, Vector2.one * radius * 2.4f, new Color(baseColor.r, baseColor.g, baseColor.b, 0.7f), 0.35f, true);
             if (type == FoeType.Slime) SplitOrShatter();    // before FoeDied: the halves must count before the room checks if it's clear
-            Loot.Drop(transform.position);              // enemy drops (health orb / chest)
+            Loot.Drop(transform.position, type);        // enemy drops (health orb / chest; strong enemies: function chest)
             RoomDirector.Instance.FoeDied(this);
             Destroy(gameObject);
             return true;

@@ -13,13 +13,26 @@ public abstract class Loot : MonoBehaviour
     static readonly DropEntry[] EnemyDrops =
     {
         new DropEntry { chance = 0.15f, spawn = p => HealthOrb.Spawn(p, 10f) },
-        new DropEntry { chance = 0.05f, spawn = p => Chest.Spawn(p, 1, 2) },
+        new DropEntry { chance = 0.05f, spawn = p => Chest.Spawn(p, Tier.Heal, Tier.Buff) },
     };
 
-    // an enemy died at pos: roll every entry on its own (one enemy can drop more than one thing)
-    public static void Drop(Vector2 pos)
+    // strong enemies roll these too (on top of EnemyDrops): weapon functions come from them
+    static readonly FoeType[] StrongFoes = { FoeType.Shielder, FoeType.Necromancer, FoeType.Warchief, FoeType.Charger };
+    static readonly DropEntry[] StrongDrops =
     {
-        foreach (DropEntry d in EnemyDrops)
+        new DropEntry { chance = 0.25f, spawn = p => Chest.Spawn(p, Tier.Function, Tier.Function) },
+    };
+
+    // an enemy of this type died at pos: roll every entry on its own (one enemy can drop more than one thing)
+    public static void Drop(Vector2 pos, FoeType type)
+    {
+        Roll(EnemyDrops, pos);
+        if (System.Array.IndexOf(StrongFoes, type) >= 0) Roll(StrongDrops, pos);
+    }
+
+    static void Roll(DropEntry[] table, Vector2 pos)
+    {
+        foreach (DropEntry d in table)
             if (Random.value < d.chance) d.spawn(pos + Random.insideUnitCircle * 0.4f);
     }
 

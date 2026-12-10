@@ -889,7 +889,7 @@ public class HudView : MonoBehaviour
             bool sel = (i == rd.RewardSel);
             Box(r, new Color(0.11f, 0.12f, 0.17f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
             Txt(new Rect(r.x + 14f, r.y + 8f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + o.title, 22, sel ? Gold : Color.white, TextAnchor.MiddleLeft, true, false);
-            WeaponIcon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), o.title, Color.white);
+            WeaponIcon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), o.icon ?? o.title, Color.white);     // icon = the weapon the reward is for
             Txt(new Rect(r.x + 14f, r.y + 50f, cw - 28f, 130f), o.desc, 14, Color.white, TextAnchor.UpperLeft, false, true);
         }
 

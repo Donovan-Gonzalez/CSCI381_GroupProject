@@ -4,9 +4,9 @@ using UnityEngine;
 public class Chest : Loot
 {
     const int ChestTile = 301;          // same Kenney chest tile RoomDirector uses
-    public int minTier = 1, maxTier = 2;
+    public Tier minTier = Tier.Heal, maxTier = Tier.Buff;
 
-    public static Chest Spawn(Vector2 pos, int minTier, int maxTier)
+    public static Chest Spawn(Vector2 pos, Tier minTier, Tier maxTier)
     {
         Sprite tile = SpriteFactory.Tile(ChestTile);
         Chest c = Create<Chest>("Chest", pos, tile != null ? tile : SpriteFactory.Square,
@@ -27,8 +27,6 @@ public class Chest : Loot
             HudView.Float(transform.position + Vector3.up, "EMPTY", Color.gray);
             return;
         }
-        // TEMP until step 3 (reward screen): give it right away and show its name
-        r.Give(hero);
-        HudView.Float(transform.position + Vector3.up * 1.2f, r.title, new Color(1f, 0.85f, 0.3f));
+        RoomDirector.Instance.ShowReward(r);       // Heal is given quietly, the rest open the reward screen
     }
 }
