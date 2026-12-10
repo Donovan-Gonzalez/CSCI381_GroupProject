@@ -176,6 +176,28 @@ public class RoomDirector : MonoBehaviour
         KeyBinds.SetState(KeysFor(s));
     }
 
+    // ---- mouse support for the title screen (HudView calls these when you click a hero / weapon / button)
+    public void PickHero(int i)
+    {
+        if (State == GState.Title) SelectedChar = Mathf.Clamp(i, 0, CombatData.Roster.Length - 1);
+    }
+
+    public void ConfirmHero()
+    {
+        if (State != GState.Title) return;
+        SelectedWeapon = 0;
+        SetState(GState.WeaponPick);
+    }
+
+    public void PickWeapon(int i)
+    {
+        if (State == GState.WeaponPick) SelectedWeapon = Mathf.Clamp(i, 0, CombatData.Roster[SelectedChar].weapons.Length - 1);
+    }
+
+    public void ConfirmWeapon() { if (State == GState.WeaponPick) StartGame(); }
+
+    public void BackToHeroSelect() { if (State == GState.WeaponPick) SetState(GState.Title); }
+
     // which key state each screen uses
     static KeyBinds.KeyState KeysFor(GState s)
     {
