@@ -37,6 +37,11 @@ public class Blast : MonoBehaviour
     bool finisherOut, volleyOut;
     float hailT;
 
+    // Firearms x element (EmberFx): Ember blasts leave no generic pool / black hole; some also stun or freeze what they hit
+    public bool noPlace;
+    public float stun;      // shock grenade: stuns everything it hits this long
+    public float freeze;    // freeze grenade: freezes everything it hits this long
+
     public static Blast Spawn(Vector2 pos, float radius, float delay, float damage, List<Attr> attrs, Color color)
     {
         GameObject go = new GameObject("Blast");
@@ -127,7 +132,14 @@ public class Blast : MonoBehaviour
         foreach (FoeController foe in new List<FoeController>(FoeController.All))
         {
             if (foe == null || foe.IsDead) continue;
-            if (Vector2.Distance(pos, foe.transform.position) <= radius + foe.radius) foe.Damage(damage, attrs);
+            if (Vector2.Distance(pos, foe.transform.position) > radius + foe.radius) continue;
+            bool placeWas = ElementProcs.NoPlace;
+            ElementProcs.NoPlace = placeWas || noPlace;
+            foe.Damage(damage, attrs);
+            ElementProcs.NoPlace = placeWas;
+            if (foe.IsDead) continue;
+            if (stun > 0f) foe.Stun(stun);
+            if (freeze > 0f) foe.Stun(freeze, true);
         }
     }
 

@@ -36,6 +36,7 @@ public static class KnightFx
             if (f.kind == FnKind.Projectile && (e == Attr.Poison || e == Attr.Void)) cdMul = 1.2f;
         }
         if (weapon == "Axe" && f.kind == FnKind.Boomerang && e == Attr.Fire) cdMul = 1.4f;       // the axe doesn't come back
+        if (weapon == "Bow" && f.kind == FnKind.Volley && e == Attr.Void) cdMul = 1.6f;          // the shadow explosion (0.85 -> 1.36 s)
     }
 
     // ---------------- shared pieces ----------------
@@ -162,11 +163,14 @@ public static class KnightFx
 
     // a thin pure-white streak that flashes out and shuts toward the tip in a blink (the shock thrust, before the bolt)
     public const float StreakLife = 0.15f;
-    public static void Streak(Vector2 from, Vector2 to)
+    public static void Streak(Vector2 from, Vector2 to) { Streak(from, to, StreakLife); }
+
+    // life: how long the streak shows (the bow's shock Piercing Shot uses a faster one)
+    public static void Streak(Vector2 from, Vector2 to, float life)
     {
         VoidSlash v = new GameObject("Streak").AddComponent<VoidSlash>();
         v.from = from; v.to = to; v.core = Color.white; v.glowCol = new Color(1f, 1f, 1f, 0.3f);
-        v.life = StreakLife; v.thick = 0.028f;
+        v.life = life; v.thick = 0.028f;
     }
 
     // run something a moment later (skipped if the room is gone by then)
@@ -182,19 +186,20 @@ public class GroundPatch : MonoBehaviour
 {
     public enum Kind { Fire, Frost, Rift }
     const float Radius = 0.42f, Tick = 0.25f, RiftPull = 2.2f;
-    Kind kind; float life, dps, t, tickT;
+    Kind kind; float life, dps, t, tickT, radius = Radius;
     SpriteRenderer art;
 
     // art = false: only the effect (the Sword Wave's void rift draws itself as one long tear - RiftLine)
-    public static void Spawn(Vector2 pos, Kind k, float life, float dps, bool art = true)
+    // size: smaller / bigger patch (the bow's thin fire line uses 0.6) - scales both the picture and the radius
+    public static void Spawn(Vector2 pos, Kind k, float life, float dps, bool art = true, float size = 1f)
     {
         GroundPatch g = new GameObject("Patch_" + k).AddComponent<GroundPatch>();
         g.transform.position = pos;
-        g.kind = k; g.life = life; g.dps = dps;
+        g.kind = k; g.life = life; g.dps = dps; g.radius = Radius * size;
         if (art) switch (k)
         {
             case Kind.Fire:
-                g.art = ExtraFx.Play("burning", pos + Random.insideUnitCircle * 0.04f, Vector2.one * Random.Range(0.52f, 0.6f), 0f, 6, true, g.transform);
+                g.art = ExtraFx.Play("burning", pos + Random.insideUnitCircle * 0.04f * size, Vector2.one * Random.Range(0.52f, 0.6f) * size, 0f, 6, true, g.transform);
                 break;
             case Kind.Frost:
                 ExtraFx.Play("icespk", pos + Random.insideUnitCircle * 0.06f, Vector2.one * Random.Range(0.62f, 0.75f), 0f, 6, false);
@@ -217,7 +222,7 @@ public class GroundPatch : MonoBehaviour
         Vector2 me = transform.position;
         bool tick = (tickT -= dt) <= 0f;
         if (tick) tickT = Tick;
-        foreach (FoeController f in KnightFx.Near(me, Radius))
+        foreach (FoeController f in KnightFx.Near(me, radius))
         {
             switch (kind)
             {
@@ -314,13 +319,27 @@ public class StormCloud : MonoBehaviour
     float life, dmg, t, zapT;
     SpriteRenderer art, shadow;
 
-    public static void Spawn(Vector2 pos, float life, float dmg)
+    public static void Spawn(Vector2 pos, float life, float dmg) { Spawn(pos, life, dmg, 1f); }
+
+    // the shock Bomber's cloud: drifts from where it spawned to `to` over `time`, striking every `gap` seconds
+    Vector2 travelFrom, travelTo;
+    float travelTime, gap = Gap;
+    public StormCloud Travel(Vector2 to, float time, float strikeGap)
+    {
+        travelFrom = transform.position; travelTo = to; travelTime = Mathf.Max(0.1f, time); gap = strikeGap;
+        return this;
+    }
+
+    // size: a bigger cloud (the bow's storm Arrow Rain uses 1.7) - the picture, its shadow and how high it hangs
+    public static StormCloud Spawn(Vector2 pos, float life, float dmg, float size)
     {
         StormCloud s = new GameObject("StormCloud").AddComponent<StormCloud>();
-        s.transform.position = pos; s.life = life; s.dmg = dmg; s.zapT = 0.3f;
-        s.shadow = SpriteFactory.Make("Shadow", SpriteFactory.Circle, new Color(0f, 0f, 0f, 0.25f), new Vector2(1.3f, 0.5f), 2, s.transform).GetComponent<SpriteRenderer>();
-        s.art = ExtraFx.Play("stormcloud", pos + Vector2.up * Height, Vector2.one * 0.9f, 0f, 22, true, s.transform);
+        s.transform.position = pos; s.life = life; s.dmg = dmg; s.zapT = 0.3f; s.height = Height * Mathf.Max(1f, size * 0.8f);
+        s.shadow = SpriteFactory.Make("Shadow", SpriteFactory.Circle, new Color(0f, 0f, 0f, 0.25f), new Vector2(1.3f, 0.5f) * size, 2, s.transform).GetComponent<SpriteRenderer>();
+        s.art = ExtraFx.Play("stormcloud", pos + Vector2.up * s.height, Vector2.one * 0.9f * size, 0f, 22, true, s.transform);
+        return s;
     }
+    float height = Height;
 
     void Update()
     {
@@ -328,15 +347,16 @@ public class StormCloud : MonoBehaviour
         float dt = Time.deltaTime;
         t += dt;
         if (t >= life) { Destroy(gameObject); return; }
+        if (travelTime > 0f) transform.position = Vector2.Lerp(travelFrom, travelTo, Mathf.Clamp01(t / travelTime));
         float a = Mathf.Clamp01(t / 0.25f) * Mathf.Clamp01((life - t) / 0.3f);
         if (art != null) art.color = new Color(1f, 1f, 1f, a);
         shadow.color = new Color(0f, 0f, 0f, 0.25f * a);
         if ((zapT -= dt) > 0f) return;
-        zapT = Gap;
+        zapT = gap;
         Vector2 me = transform.position;
         FoeController f = KnightFx.Nearest(me, Reach);
         if (f == null) return;
-        Zap.Spawn(me + Vector2.up * (Height - 0.2f), f.transform.position, ElementProcs.ShockColor);
+        Zap.Spawn(me + Vector2.up * (height - 0.2f), f.transform.position, ElementProcs.ShockColor);
         f.TickDamage(dmg, Attr.Shock, ElementProcs.ShockColor);
         if (art != null) art.color = new Color(1.3f, 1.3f, 1.5f, a);      // the cloud lights up from inside
     }
