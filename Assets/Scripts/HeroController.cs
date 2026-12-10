@@ -1437,11 +1437,19 @@ public class HeroController : MonoBehaviour
             }
         }
 
+        bool poisonBeam = f.attrs.Contains(Attr.Poison), fireBeam = f.attrs.Contains(Attr.Fire);
         if (cd <= 0f)
         {
             cd = f.tick;
-            Target.Damage(f.damage * (1f + 2f * ramp), f.attrs);
+            float dmg = f.damage * (1f + 2f * ramp);
+            ElementProcs.Suppress = poisonBeam;              // the poison beam stacks venom instead of leaving pools
+            Target.Damage(dmg, f.attrs);
+            ElementProcs.Suppress = false;
+            // Fire: it's a breath of flame - everything else caught in the cone burns too
+            if (fireBeam) BreathSweep(pos, Target, dmg, f);
         }
+        // Poison: one more venom stack every 0.3 s the beam stays on the enemy
+        if (poisonBeam && (venomStackT += dt) >= VenomStackTime) { venomStackT = 0f; Target.AddBeamVenom(); }
 
         if (ShowPixelBeam(pos + Face * 0.6f, Target.transform.position, AttackColor(f), BeamFx.StaffStyle(f.attrs), ramp)) return;   // hotter the longer it stays locked on
 
@@ -1457,8 +1465,24 @@ public class HeroController : MonoBehaviour
         beamSr.color = c;
     }
 
-    float frostT;
-    const float FrostRayFreeze = 1f;
+    float frostT, venomStackT;
+    const float FrostRayFreeze = 1f, VenomStackTime = 0.3f;
+    const float BreathHalfAngle = 22f, BreathExtra = 0.8f;      // the fire beam's cone: +-22 degrees, a bit past the target
+
+    // the fire beam hits every enemy in the flame cone between the hero and (just past) its target
+    void BreathSweep(Vector2 pos, FoeController main, float dmg, FunctionDef f)
+    {
+        Vector2 aim = (Vector2)main.transform.position - pos;
+        float reach = aim.magnitude + BreathExtra;
+        foreach (FoeController o in new List<FoeController>(FoeController.All))
+        {
+            if (o == null || o == main || o.IsDead) continue;
+            Vector2 to = (Vector2)o.transform.position - pos;
+            if (to.magnitude > reach + o.radius) continue;
+            if (Vector2.Angle(aim, to) > BreathHalfAngle + Mathf.Rad2Deg * Mathf.Atan2(o.radius, Mathf.Max(0.5f, to.magnitude))) continue;
+            o.Damage(dmg, f.attrs);
+        }
+    }
     BeamStyle tetherStyle = BeamStyle.Soul;
 
     // pixel beam shared by Beam and Soul Drain (they never run together). false = no pixel art, draw the old line
@@ -1483,21 +1507,24 @@ public class HeroController : MonoBehaviour
     void UpdateBarrage(FunctionDef f)
     {
         Color col = AttackColor(f);
+        Attr el;
+        bool elemental = KnightFx.Element(f.attrs, out el);
+        string icon = elemental ? BarrageFx.IconFor(el) : null;
+        if (icon != null && ExtraFx.Get(icon) == null) icon = null;
         if (cd <= 0f && barrageOrbs.Count < f.count)
         {
             cd = f.cooldown;
-            // children of the hero, so they move with it instead of trailing behind
+            // children of the hero, so they move with it instead of trailing behind.
+            // With an element: that element's icon (fire / ice shard / spark / poison drop / void); without: a round arcane orb.
+            SpriteRenderer o = icon != null
+                ? ExtraFx.Play(icon, transform.position, Vector2.one * IconScale, 0f, 13, true, transform)
+                : ExtraFx.Play(PlainArcane(f) ? (ExtraFx.Get("mmorb") != null ? "mmorb" : "orbc") : "orbg", transform.position, Vector2.one * OrbScale, 0f, 13, true, transform);
+            if (o == null)
             {
-                // a crackling arcane plasma shot (pixfang), tinted by the element; the old pixel orb if the sheet is missing
-                // a round arcane orb (no tail) while it waits by the hero
-                SpriteRenderer o = ExtraFx.Play(PlainArcane(f) ? (ExtraFx.Get("mmorb") != null ? "mmorb" : "orbc") : "orbg", transform.position, Vector2.one * OrbScale, 0f, 13, true, transform);
-                if (o == null)
-                {
-                    o = SpriteFactory.Make("Orb", SpriteFactory.Circle, col, Vector2.one * f.radius * 2.2f, 13, transform).GetComponent<SpriteRenderer>();
-                    PixelFx.Dress(o, Fx.Orb, f.radius * 5f, 10f);         // glowing pixel orb
-                }
-                barrageOrbs.Add(o);
+                o = SpriteFactory.Make("Orb", SpriteFactory.Circle, col, Vector2.one * f.radius * 2.2f, 13, transform).GetComponent<SpriteRenderer>();
+                PixelFx.Dress(o, Fx.Orb, f.radius * 5f, 10f);         // glowing pixel orb
             }
+            barrageOrbs.Add(o);
         }
 
         // each orb has its own corner of a hexagon around the hero; the whole ring turns slowly
@@ -1507,7 +1534,7 @@ public class HeroController : MonoBehaviour
         {
             float a = spin + i * Mathf.PI * 2f / f.count;
             barrageOrbs[i].transform.localPosition = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * 1.1f;
-            barrageOrbs[i].color = PlainArcane(f) ? Color.white : Color.Lerp(col, Color.white, 0.2f);
+            barrageOrbs[i].color = icon != null || PlainArcane(f) ? Color.white : Color.Lerp(col, Color.white, 0.2f);
         }
 
         if (barrageOrbs.Count < f.count) return;
@@ -1517,21 +1544,82 @@ public class HeroController : MonoBehaviour
             if (foe != null && !foe.IsDead && Vector2.Distance(pos, foe.transform.position) <= f.range + foe.radius) near.Add(foe);
         if (near.Count == 0) return;
 
+        if (elemental && el == Attr.Shock)
+        {
+            // Shock: the orbs don't fly - they burst into a lightning storm around the hero, one bolt per orb
+            ShockStorm.Run(transform, barrageOrbs.Count, f.damage * 1.3f, Mathf.Min(f.range, 5f));
+            ClearBarrage();
+            cd = f.cooldown;
+            StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+            return;
+        }
+
+        VoidGather gather = elemental && el == Attr.Void ? VoidGather.Begin(barrageOrbs.Count, f.damage * 0.8f) : null;
+        bool[] vinesDone = { false };
         foreach (SpriteRenderer orb in barrageOrbs)
         {
             FoeController t = near[Random.Range(0, near.Count)];
             Vector2 op = orb.transform.position;
-            Vector2 launch = op - pos;
-            if (InsideWall(op, f.radius)) { launch = (Vector2)t.transform.position - pos; op = pos + launch.normalized * 0.3f; }   // an orb in the wall leaves from the hero
+            Vector2 launch = op - pos, toT = (Vector2)t.transform.position - op;
+            // feedback: with the hero against a wall, orbs on the wall side flew straight into it.
+            // An orb inside a wall, or with a wall right in front, heads straight for its target instead;
+            // if even that way is blocked, it leaves from the hero.
+            if (InsideWall(op, f.radius) || WallAhead(op, launch, f.radius, 1.6f))
+            {
+                launch = toT;
+                if (InsideWall(op, f.radius) || WallAhead(op, toT, f.radius, Mathf.Min(toT.magnitude, 1.6f)))
+                {
+                    launch = (Vector2)t.transform.position - pos;
+                    op = pos + launch.normalized * 0.3f;
+                }
+            }
             BoltProjectile b = BoltProjectile.Create(op, launch, f.speed, f.damage, f.attrs, f.radius, true, col, 0, 0f, ShotLook.Orb);
             b.SetHoming(t);
-            if (PlainArcane(f)) b.Reskin("plasmac", PlasmaScale, Color.white);        // flies off as a plasma shot, tail and all
+            if (elemental && el == Attr.Fire && ExtraFx.Get("fireballf") != null) b.Reskin("fireballf", 0.85f, Color.white);
+            else if (elemental && el == Attr.Frozen && ExtraFx.Get("icelance") != null) b.Reskin("icelance", 0.85f, Color.white);
+            else if (PlainArcane(f)) b.Reskin("plasmac", PlasmaScale, Color.white);        // flies off as a plasma shot, tail and all
             else b.Reskin("plasma", PlasmaScale, Color.Lerp(col, Color.white, 0.2f));
+
+            if (elemental && el == Attr.Poison)
+            {
+                // the first enemy this volley hits gets vines whipping out from under it
+                b.noProcs = true;
+                float vineDmg = f.damage * 1.5f;
+                b.onHitFoe = (shot, foe) =>
+                {
+                    if (vinesDone[0]) return;
+                    vinesDone[0] = true;
+                    VineWhip.Spawn((Vector2)foe.transform.position + Vector2.down * foe.radius * 0.6f, vineDmg);
+                };
+            }
+            else if (gather != null)
+            {
+                // the orb doesn't just vanish: it drifts to the gathering point
+                b.noProcs = true;
+                b.onHitFoe = (shot, foe) => gather.Hit(shot.transform.position);
+                b.onEnd = shot => gather.OrbDone();
+            }
             Destroy(orb.gameObject);
         }
         barrageOrbs.Clear();
         cd = f.cooldown;
         StartWeaponAnim(3, 0.2f, 0f, 0f, 0f);
+    }
+
+    const float IconScale = 0.6f;
+
+    // a wall (or pillar) within `dist` along `dir` from p, for a shot of radius r
+    static bool WallAhead(Vector2 p, Vector2 dir, float r, float dist)
+    {
+        if (dir.sqrMagnitude < 0.0001f) return false;
+        RaycastHit2D[] hits = Physics2D.CircleCastAll(p, r, dir.normalized, dist);
+        foreach (RaycastHit2D h in hits)
+        {
+            Collider2D c = h.collider;
+            if (c != null && !c.isTrigger && c.GetComponent<FoeController>() == null && c.GetComponent<HeroController>() == null
+                && c.GetComponent<RockPillar>() == null) return true;
+        }
+        return false;
     }
 
     const float PlasmaScale = 0.85f, OrbScale = 0.75f;

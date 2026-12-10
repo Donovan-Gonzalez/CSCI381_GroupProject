@@ -381,6 +381,7 @@ public class FoeController : MonoBehaviour
         if (brittleT > 0f) brittleT -= dt;
         UpdateIceBlock(dt);
         if (poisonT > 0f) poisonT -= dt;
+        UpdateBeamVenom(dt);
         if (critFxCd > 0f) critFxCd -= dt;
         if (shockCd > 0f) shockCd -= dt;
         if (stunImmuneT > 0f) stunImmuneT -= dt;
@@ -885,6 +886,40 @@ public class FoeController : MonoBehaviour
     }
 
     // damage over time from a pool / area (no knockback, never triggers elements again)
+    // ---- the poison Staff Beam's venom: stacks while the beam is on this enemy (max 10), poisons harder the more
+    // stacks there are, and once the beam has been off it for 2 s the stacks drain away quickly, one by one ----
+    public int BeamVenom { get { return beamVenom; } }
+    int beamVenom;
+    float beamVenomIdle, beamVenomTick, beamVenomDrain;
+    public const int BeamVenomMax = 10;
+    const float BeamVenomDpsPerStack = 0.9f, BeamVenomTickTime = 0.5f, BeamVenomGrace = 2f, BeamVenomDrainStep = 0.2f;
+
+    public void AddBeamVenom()
+    {
+        if (dead) return;
+        beamVenomIdle = 0f;
+        if (beamVenom >= BeamVenomMax) return;
+        beamVenom++;
+        poisonT = Mathf.Max(poisonT, 0.6f);                             // green tint + slow while it is venomed
+        if (beamVenom == 5 || beamVenom == BeamVenomMax)
+            HudView.Float(transform.position + Vector3.up * (radius + 0.6f), "VENOM x" + beamVenom, CombatData.AttrColor(Attr.Poison));
+    }
+
+    void UpdateBeamVenom(float dt)
+    {
+        if (beamVenom <= 0) return;
+        beamVenomIdle += dt;
+        if ((beamVenomTick += dt) >= BeamVenomTickTime)
+        {
+            beamVenomTick = 0f;
+            TickDamage(BeamVenomDpsPerStack * beamVenom * BeamVenomTickTime, Attr.Poison, CombatData.AttrColor(Attr.Poison));
+            if (dead) return;
+            poisonT = Mathf.Max(poisonT, 0.6f);
+        }
+        if (beamVenomIdle < BeamVenomGrace) { beamVenomDrain = 0f; return; }
+        if ((beamVenomDrain += dt) >= BeamVenomDrainStep) { beamVenomDrain = 0f; beamVenom--; }
+    }
+
     public void TickDamage(float dmg, Attr attr, Color color)
     {
         if (dead || RoomDirector.State != GState.Playing || invuln > 0f) return;
