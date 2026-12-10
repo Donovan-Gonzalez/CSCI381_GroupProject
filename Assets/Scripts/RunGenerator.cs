@@ -42,6 +42,11 @@ public static class RunGenerator
         new EnemyEntry(FoeType.Mage,     4,   true,   2, "MAGES resist FIRE but crumple to SLASH. A glowing circle = a big orb is coming: hit them UP CLOSE to interrupt it! Press {elementKeys} to switch element."),
         new EnemyEntry(FoeType.SkeletonSwarm, 4, false, 1, "SKELETON SWARMS resist PUNCTURE and are weak to IMPACT. Hit the group with a hammer!"),
         new EnemyEntry(FoeType.Charger,  4,   false,  2, "CHARGERS resist IMPACT and are weak to FROZEN. Dodge the flashing charge and attack while they're stunned against a wall!"),
+        //              type            cost  ranged  minDepth  tip                                                                                 minStage
+        new EnemyEntry(FoeType.Slime,    3,   false,  1, "SLIMES split in two when they die - unless they're FROZEN: then they shatter. They shrug off IMPACT."),
+        new EnemyEntry(FoeType.Imp,      3,   true,   2, "IMPS throw fireballs and blink away when hit. A VOID hit pins them in place. They resist FIRE."),
+        new EnemyEntry(FoeType.Shielder, 4,   false,  1, "SHIELD ORCS block SLASH and PUNCTURE from the front. Get behind them, stun them, or use POISON - it seeps past the shield.", 2),
+        new EnemyEntry(FoeType.Necromancer, 5, true,  2, "NECROMANCERS raise skeletons. A SHOCK hit breaks the spell. They resist VOID.", 2),
     };
 
     // ================================================================ TUNING
@@ -70,13 +75,14 @@ public static class RunGenerator
     }
 
     const string WardenTip = "The Warden's weakness CHANGES each phase. Watch his glowing aura and the WEAK label, then switch element with {elementKeys}!";
+    const string WarchiefTip = "The Orc Warchief is weak to PUNCTURE, then FROZEN, then SHOCK. Sidestep his charge - a wall stuns him. Leave the red circle before he lands!";
 
     public static readonly BossEntry[] StageBosses =
     {
         new BossEntry("BOSS  The Warden",             FoeType.Boss, WardenTip),    // stage 1
-        new BossEntry("BOSS  The Warden (stage 2)",   FoeType.Boss, WardenTip),    // stage 2  (placeholder)
+        new BossEntry("BOSS  The Orc Warchief",       FoeType.Warchief, WarchiefTip), // stage 2
         new BossEntry("BOSS  The Warden (stage 3)",   FoeType.Boss, WardenTip),    // stage 3  (placeholder)
-        new BossEntry("BOSS  The Warden (stage 4)",   FoeType.Boss, WardenTip),    // stage 4  (placeholder)
+        new BossEntry("BOSS  The Warden Returns",     FoeType.Boss, WardenTip),    // stage 4  (harder: see FoeController.HardWardenHp)
     };
 
     // ================================================================ NAMES
@@ -330,7 +336,7 @@ public static class RunGenerator
                     if (e.cost > left) continue;
                     if (e.ranged && ranged >= MaxRanged) continue;
                     int already = picked.FindAll(t => t == e.type).Count;
-                    if (already >= (e.type == FoeType.SkeletonSwarm ? 1 : MaxSameType)) continue;
+                    if (already >= (e.type == FoeType.SkeletonSwarm || e.type == FoeType.Necromancer ? 1 : MaxSameType)) continue;   // one swarm / one necromancer per room
                     options.Add(e);
                     weights.Add(1.0 / (1 + already));       // the more of a type already in the room, the less likely another one is
                 }

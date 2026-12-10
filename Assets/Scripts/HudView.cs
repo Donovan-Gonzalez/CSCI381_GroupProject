@@ -228,7 +228,7 @@ public class HudView : MonoBehaviour
             if (foe == null) continue;
 
             Vector2 p = ToGui(foe.transform.position + Vector3.up * (foe.radius + 0.35f));
-            float w = foe.type == FoeType.Boss ? 130f : 56f;
+            float w = foe.IsBoss ? 130f : 56f;
             float ratio = Mathf.Clamp01(foe.hp / foe.maxHp);
 
             Fill(new Rect(p.x - w / 2f, p.y - 4f, w, 7f), new Color(0f, 0f, 0f, 0.8f));
@@ -704,4 +704,4 @@ public class HudView : MonoBehaviour
         }
         Txt(new Rect(0f, 360f, vw, 30f), "Press " + RoomDirector.Retry.Keys() + " to retry (same hero + weapon)     |     " + RoomDirector.ToTitle.Keys() + " for the title screen", 20, Color.white, TextAnchor.MiddleCenter, true, false);
     }
-}
+}

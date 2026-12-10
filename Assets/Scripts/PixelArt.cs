@@ -94,6 +94,12 @@ public static class PixelArt
             case FoeType.Mage: return Dress(body, Actor.OrcShaman, 1.0f, true);
             case FoeType.SkeletonSwarm: return Dress(body, Actor.SkeletonWarrior, 0.72f, true);
             case FoeType.Charger: return Dress(body, Actor.OrcWarrior, 1.6f, true);
+            case FoeType.Slime:
+            case FoeType.SlimeMini:
+            case FoeType.Imp:
+            case FoeType.Necromancer:
+            case FoeType.Shielder:
+            case FoeType.Warchief: return false;      // one-picture enemies (ExtraFoes.cs); no picture = circle placeholder
             default: return Dress(body, Actor.SkeletonWarrior, 2.6f, true);      // The Warden
         }
     }
