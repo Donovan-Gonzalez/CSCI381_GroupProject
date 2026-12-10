@@ -11,24 +11,4 @@ public class HealReward : Reward          // Heal
     public override void Give(HeroController hero) { hero.Heal(amount); }
 }
 
-public class MaxHpReward : Reward         // Buff
-{
-    readonly float amount;
-    public MaxHpReward(float amount)
-    {
-        this.amount = amount;
-        tier = Tier.Buff; title = "Vitality Charm"; desc = "+" + amount + " max health for the rest of the run.";
-    }
-    public override void Give(HeroController hero) { hero.maxHp += amount; hero.Heal(amount); }
-}
-
-public class DamageBuffReward : Reward    // Buff - test
-{
-    readonly float percent;
-    public DamageBuffReward(float percent)
-    {
-        this.percent = percent;
-        tier = Tier.Buff; title = "Sharpened Edge"; desc = "+" + percent + "% damage for the rest of the run.";
-    }
-    public override void Give(HeroController hero) { hero.damageMul += percent / 100f; }
-}
+// (the tier 2 buffs are rings now - see Ring.cs)

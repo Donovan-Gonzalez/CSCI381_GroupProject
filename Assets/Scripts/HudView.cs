@@ -38,6 +38,13 @@ public class HudView : MonoBehaviour
     public static void ClearFloats() { floats.Clear(); }
 
     GUIStyle label;
+    // ring slots (placed by DrawPanel; RoomDirector.RingPick redraws them on top of the reward screen)
+    readonly Rect[] ringRects = new Rect[HeroController.RingSlots];
+    Rect ringArea;
+    Matrix4x4 panelMatrix = Matrix4x4.identity;
+    float panelK = 1f;
+    Vector2 lastRingMouse;
+    int hoverRing = -1;     // ring slot under the mouse (-1 = none)
     float s = 1f;      // GUI scale (layout is designed for 720 px tall)
     float vw = 1280f;  // virtual width
     Camera cam;
@@ -60,6 +67,7 @@ public class HudView : MonoBehaviour
             if (floats[i].t > 1f) floats.RemoveAt(i);
         }
         UpdateMenuMouse();
+        UpdateRingMouse();
     }
 
     // ------------------------------------------------------------------ helpers
@@ -209,6 +217,8 @@ public class HudView : MonoBehaviour
         // bottom HUD is laid out for 1280 wide; shrink it (anchored bottom-left) on narrower windows
         float k = Mathf.Min(1f, vw / 1280f);
         GUI.matrix = baseM * Matrix4x4.TRS(new Vector3(0f, 720f * (1f - k), 0f), Quaternion.identity, new Vector3(k, k, 1f));
+        panelMatrix = GUI.matrix;
+        panelK = k;
         DrawPanel(rd, vw / k);
         GUI.matrix = baseM;
 
@@ -341,11 +351,13 @@ public class HudView : MonoBehaviour
             Txt(new Rect(130f, 618f, 206f, 18f), note, 11, nc, TextAnchor.MiddleLeft, false, false);
         }
 
-        Txt(new Rect(16f, 650f, 326f, 60f),
-            "Attacks fire <b>automatically</b> at the nearest enemy (gold marker).\nYou just move: <b>" + HeroController.Move.Keys() + "</b>.",
-            12, Dim, TextAnchor.UpperLeft, false, true);
+        // rings: a row under the character card (in place of the old hint; the controls screen explains auto-attack)
+        DrawRings(rd, h, new Rect(16f, 650f, 326f, 60f));
 
         DrawEquipment(h, Mathf.Max(356f, pw - 16f - 904f));
+
+        // mouse over a worn ring during gameplay: show its buff
+        if (!rd.RingPick && hoverRing >= 0 && hoverRing < h.Rings.Count) DrawRingTip(h.Rings[hoverRing], ringRects[hoverRing]);
     }
 
     // Picks labels for the slots around the selected one, in priority order of the offsets.
@@ -873,6 +885,73 @@ public class HudView : MonoBehaviour
         }
     }
 
+    // ring slots in a row under the character card; the selected one is outlined in gold while you pick a ring to take off
+    void DrawRings(RoomDirector rd, HeroController h, Rect area)
+    {
+        ringArea = area;
+        int n = HeroController.RingSlots;
+        float gap = 6f;
+        Txt(new Rect(area.x, area.y - 2f, area.width, 14f), "RINGS", 11, Dim, TextAnchor.MiddleLeft, true, false);
+        float top = area.y + 14f, hgt = area.height - 14f;
+        for (int i = 0; i < n; i++)
+        {
+            Rect r = new Rect(area.x + i * (area.width + gap) / n, top, (area.width + gap) / n - gap, hgt);
+            ringRects[i] = r;
+            bool worn = i < h.Rings.Count;
+            bool sel = rd.RingPick && i == rd.RingSel;
+            Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : (rd.RingPick ? Color.white : BoxLine), sel ? 3f : 1f, 6f);
+            Txt(new Rect(r.x + 8f, r.y, r.width - 16f, r.height), worn ? h.Rings[i].title : "(empty)", 12, worn ? Color.white : Dim, TextAnchor.MiddleLeft, worn, true);
+        }
+    }
+
+    // ring pick: the reward card stays up; the ring slots are drawn again on top, highlighted, with the selected ring's buff
+    void DrawRingPick(RoomDirector rd)
+    {
+        HeroController h = rd.Hero;
+        if (h == null) return;
+        Txt(new Rect(0f, 476f, vw, 26f), "RINGS FULL  -  choose a ring to take off (" + RoomDirector.ConfirmReward.Keys() + " or click)     "
+            + RoomDirector.Back.Keys() + " = back", 17, Gold, TextAnchor.MiddleCenter, true, false);
+
+        Matrix4x4 old = GUI.matrix;
+        GUI.matrix = panelMatrix;
+        DrawRings(rd, h, ringArea);
+        if (rd.RingSel < h.Rings.Count) DrawRingTip(h.Rings[rd.RingSel], ringRects[rd.RingSel]);
+        GUI.matrix = old;
+    }
+
+    // a ring's name and buff in a box just above its slot
+    void DrawRingTip(Ring ring, Rect slot)
+    {
+        Rect tip = new Rect(slot.x, slot.y - 58f, Mathf.Max(240f, slot.width), 52f);
+        Box(tip, new Color(0.08f, 0.09f, 0.12f), Gold, 2f, 8f);
+        Txt(new Rect(tip.x + 10f, tip.y + 4f, tip.width - 20f, 20f), ring.title, 14, Gold, TextAnchor.MiddleLeft, true, false);
+        Txt(new Rect(tip.x + 10f, tip.y + 24f, tip.width - 20f, 24f), ring.desc, 13, Color.white, TextAnchor.UpperLeft, false, true);
+    }
+
+    // mouse over the ring slots: during gameplay it shows the ring's buff (hoverRing);
+    // during the ring pick, moving over a ring selects it and a click takes it off
+    void UpdateRingMouse()
+    {
+        hoverRing = -1;
+        RoomDirector rd = RoomDirector.Instance;
+        Mouse m = Mouse.current;
+        GState st = RoomDirector.State;
+        if (rd == null || m == null || (st != GState.Playing && !(st == GState.Reward && rd.RingPick))) return;
+        Vector2 p = m.position.ReadValue();
+        Vector2 g = new Vector2(p.x / s, (Screen.height - p.y) / s);
+        g = new Vector2(g.x / panelK, (g.y - 720f * (1f - panelK)) / panelK);     // into the bottom panel's (scaled) space
+        bool moved = p != lastRingMouse;
+        lastRingMouse = p;
+        for (int i = 0; i < HeroController.RingSlots; i++)
+        {
+            if (!ringRects[i].Contains(g)) continue;
+            hoverRing = i;
+            if (!rd.RingPick) continue;
+            if (moved) rd.HoverRing(i);
+            if (m.leftButton.wasPressedThisFrame) rd.SwapRing(i);
+        }
+    }
+
     void DrawReward(RoomDirector rd)
     {
         Fill(new Rect(0f, 0f, vw, 720f), new Color(0f, 0f, 0f, 0.8f));
@@ -896,6 +975,7 @@ public class HudView : MonoBehaviour
         string keys = n > 1 ? RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + (n > 2 ? " / " + RoomDirector.Choice3.Keys() : "")
                              + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to choose    |    " : "";
         Txt(new Rect(0f, 440f, vw, 30f), keys + RoomDirector.ConfirmReward.Keys() + " to confirm", 20, Color.white, TextAnchor.MiddleCenter, true, false);
+        if (rd.RingPick) DrawRingPick(rd);
     }
 
     void DrawPause()

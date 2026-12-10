@@ -29,7 +29,7 @@ public class RoomDirector : MonoBehaviour
     // feedback #1: Space confirms too. The hero ignores Space on the frame the screen closes (ResumeFrame),
     // and the screen ignores confirms for a moment after it opens, so a Space held in combat can't pick by accident.
     public static readonly InputAction ConfirmReward = KeyBinds.Lease("ConfirmReward", "<Keyboard>/enter", "<Keyboard>/space").In(RewardKeys);
-    public static readonly InputAction Back = KeyBinds.Lease("Back", "<Keyboard>/escape", "<Keyboard>/backspace").In(WeaponPickKeys);
+    public static readonly InputAction Back = KeyBinds.Lease("Back", "<Keyboard>/escape", "<Keyboard>/backspace").In(WeaponPickKeys, RewardKeys);
     public static readonly InputAction Pause = KeyBinds.Lease("Pause", "<Keyboard>/p", "<Keyboard>/escape").In(GameplayKeys, PauseKeys);
     public static readonly InputAction Retry = KeyBinds.Lease("Retry", "<Keyboard>/r").In(EndKeys, PauseKeys);     // also from the pause menu: restart the run
     public static readonly InputAction ToTitle = KeyBinds.Lease("ToTitle", "<Keyboard>/t").In(EndKeys, PauseKeys);   // also from the pause menu: back to the title screen
@@ -95,6 +95,10 @@ public class RoomDirector : MonoBehaviour
     const float RewardConfirmDelay = 0.35f;
     public static int ResumeFrame { get; private set; } = -1;   // frame a reward screen closed: the ability key is ignored on it
     bool rewardPending;     // a room reward is about to show: keep the door shut until it's picked
+    // ring pick: you accepted a ring with every slot full -> pick a worn ring to take off (the reward card stays up)
+    public bool RingPick { get; private set; }
+    public int RingSel { get; private set; }
+    Ring pendingRing;
 
     // keybinds menu (GState.Keybinds: opened from Title or Paused, Esc goes back)
     GState keybindsReturn;                           // the screen the menu was opened from
@@ -527,6 +531,7 @@ public class RoomDirector : MonoBehaviour
 
             case GState.Reward:
                 {
+                    if (RingPick) { UpdateRingPick(); break; }
                     int n = RewardOptions.Count;
                     if (n == 0) { CloseReward(); break; }
                     if (Choice1.WasPressedThisFrame()) RewardSel = 0;
@@ -538,6 +543,7 @@ public class RoomDirector : MonoBehaviour
                     {
                         RewardOption o = RewardOptions[RewardSel];
                         if (o.apply != null) o.apply();
+                        if (RingPick) break;                    // accepted a ring with every slot full: pick one to take off first
                         ResumeFrame = Time.frameCount;          // this Space press must not also fire the ability
                         CloseReward();
                     }
@@ -617,6 +623,8 @@ public class RoomDirector : MonoBehaviour
     {
         CancelInvoke();         // drop any reward / win that was still scheduled
         rewardPending = false;
+        RingPick = false;
+        pendingRing = null;
         foreach (FoeController f in FindObjectsByType<FoeController>()) Destroy(f.gameObject);
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
@@ -991,7 +999,12 @@ public class RoomDirector : MonoBehaviour
     {
         if (r.tier == Tier.Heal) { r.Give(Hero); return; }
         List<RewardOption> opts = new List<RewardOption>();
-        if (r.AskFirst)
+        if (r is Ring ring)
+        {
+            opts.Add(new RewardOption { title = "Accept", desc = r.desc, apply = () => AcceptRing(ring), icon = r.icon });
+            opts.Add(new RewardOption { title = "Refuse", desc = "Leave the ring.", apply = null, icon = r.icon });
+        }
+        else if (r.AskFirst)
         {
             opts.Add(new RewardOption { title = "Apply", desc = r.desc, apply = () => r.Give(Hero), icon = r.icon });
             opts.Add(new RewardOption { title = "Skip", desc = "Keep what you have.", apply = null, icon = r.icon });
@@ -1002,6 +1015,55 @@ public class RoomDirector : MonoBehaviour
             opts.Add(new RewardOption { title = "OK", desc = r.desc, apply = null, icon = r.icon });
         }
         OfferReward("REWARD  -  " + r.title.ToUpper(), r.tier + " reward", opts, after);
+    }
+
+    // ---- rings ----
+    // Accept on a ring: put it on, or (every slot full) start the ring pick
+    void AcceptRing(Ring ring)
+    {
+        if (Hero.Rings.Count < HeroController.RingSlots) { ring.Give(Hero); return; }
+        pendingRing = ring;
+        RingPick = true;
+        RingSel = 0;
+        rewardOpenedAt = Time.unscaledTime;     // so the same key press can't also pick a ring
+    }
+
+    void UpdateRingPick()
+    {
+        int n = Hero.Rings.Count;
+        if (MenuNext.WasPressedThisFrame()) RingSel = (RingSel + 1) % n;
+        if (MenuPrev.WasPressedThisFrame()) RingSel = (RingSel + n - 1) % n;
+        if (Choice1.WasPressedThisFrame()) RingSel = 0;
+        if (Choice2.WasPressedThisFrame() && n > 1) RingSel = 1;
+        if (Choice3.WasPressedThisFrame() && n > 2) RingSel = 2;
+        if (Back.WasPressedThisFrame()) { BackFromRingPick(); return; }
+        if (ConfirmReward.WasPressedThisFrame() && Time.unscaledTime - rewardOpenedAt >= RewardConfirmDelay) SwapRing(RingSel);
+    }
+
+    // mouse over a ring (HudView)
+    public void HoverRing(int slot)
+    {
+        if (RingPick && slot >= 0 && slot < Hero.Rings.Count) RingSel = slot;
+    }
+
+    // back to Accept / Refuse
+    public void BackFromRingPick()
+    {
+        RingPick = false;
+        pendingRing = null;
+        rewardOpenedAt = Time.unscaledTime;
+    }
+
+    // take off the ring in this slot, put the new one on, close the reward screen (keys or a click in HudView)
+    public void SwapRing(int slot)
+    {
+        if (!RingPick || slot < 0 || slot >= Hero.Rings.Count) return;
+        Ring.TakeOff(Hero, slot);
+        pendingRing.Give(Hero);
+        RingPick = false;
+        pendingRing = null;
+        ResumeFrame = Time.frameCount;
+        CloseReward();
     }
 
     // (no longer called: main rooms give no reward screen now - see ShowReward / Chest)
