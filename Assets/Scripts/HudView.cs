@@ -231,7 +231,7 @@ public class HudView : MonoBehaviour
             if (foe == null) continue;
 
             Vector2 p = ToGui(foe.transform.position + Vector3.up * (foe.radius + 0.35f));
-            float w = foe.type == FoeType.Boss ? 130f : 56f;
+            float w = foe.IsBoss ? 130f : 56f;
             float ratio = Mathf.Clamp01(foe.hp / foe.maxHp);
 
             Fill(new Rect(p.x - w / 2f, p.y - 4f, w, 7f), new Color(0f, 0f, 0f, 0.8f));

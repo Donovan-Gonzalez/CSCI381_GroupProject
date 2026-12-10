@@ -1,17 +1,26 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger }
+public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger, Slime, SlimeMini, Imp, Necromancer, Shielder, Warchief }
 
 // Every enemy has an obvious strength (resists an attribute) and an exploitable weakness.
 //   Brute : armored       -> resists SLASH,    weak to PUNCTURE   (slow, melee contact)
 //   Archer: wind cloak    -> resists PUNCTURE, weak to FIRE       (fast, keeps its distance)
 //   Mage  : fire barrier  -> resists FIRE,     weak to SLASH      (slow, long range, accurate; must be rushed)
+//   Slime : squishy       -> resists IMPACT,   weak to FROZEN     (hops; splits in two on death - unless it dies chilled: then it shatters)
+//   Imp   : fire demon    -> resists FIRE,     weak to VOID       (throws fireballs, blinks away when hit; a Void hit pins it in place)
+//   Necromancer           -> resists VOID,     weak to SHOCK      (keeps away and raises skeletons; a Shock hit breaks the spell)
+//   Shielder (Shield Orc) -> blocks SLASH / PUNCTURE from the front, weak to POISON (turns slowly: get behind it; poison seeps past the shield)
 //   Boss  : weakness CHANGES each phase (Slash -> Fire -> Puncture); the aura color shows the current weakness.
+//   Warchief (Orc Warchief, stage 2 boss): Puncture -> Frozen -> Shock. Charges (a wall stuns him), jump slams, calls Brutes.
 public class FoeController : MonoBehaviour
 {
     public static readonly List<FoeController> All = new List<FoeController>();
-    static readonly Attr[] BossWeak = { Attr.Slash, Attr.Fire, Attr.Puncture };
+    static readonly Attr[] WardenWeak = { Attr.Slash, Attr.Fire, Attr.Puncture };
+    static readonly Attr[] WarchiefWeak = { Attr.Puncture, Attr.Frozen, Attr.Shock };
+    Attr[] BossWeak { get { return type == FoeType.Warchief ? WarchiefWeak : WardenWeak; } }   // weakness of each phase
+    public static bool IsBossType(FoeType t) { return t == FoeType.Boss || t == FoeType.Warchief; }
+    public bool IsBoss { get { return IsBossType(type); } }
 
     public FoeType type;
     public float hp;
@@ -148,7 +157,31 @@ public class FoeController : MonoBehaviour
     const float ChargeWindup = 0.6f;
     const float ChargeSpeed = 15f, ChargeDuration = 0.55f, ChargeRange = 6.5f;
     const float ChargeCooldown = 1.8f, WallStun = 1.5f;
+    static readonly Color ChargeFlash = new Color(1f, 0.45f, 0.3f);     // the charge warning blinks white / red-orange
     float chargeT;
+
+    // ---------------- Slime ----------------
+    const float HopTime = 0.35f, HopRest = 0.45f, HopBoost = 2.2f;   // hops: 0.35s in the air, then rests
+    float hopT;
+    Vector2 hopDir;
+
+    // ---------------- Imp ----------------
+    const float ImpWindup = 0.5f, ImpShotCd = 2.2f, ImpBlinkCd = 2.5f, ImpAnchorTime = 2f;
+    float blinkCd, anchorT;         // anchorT > 0: pinned by a Void hit, can't blink
+
+    // ---------------- Necromancer ----------------
+    const float NecroWindup = 1.0f, NecroSummonCd = 6f, NecroBoltCd = 2.5f;
+    const int NecroMaxMinions = 4, NecroPerCast = 2;
+    readonly List<FoeController> minions = new List<FoeController>();
+
+    // ---------------- Shield Orc ----------------
+    const float ShieldTurn = 100f;      // degrees per second: it can't keep up with a dash around it
+    const float ShieldArc = 70f;        // hits from within this angle of where the shield points are blocked
+    const float ShieldBlock = 0.2f;     // blocked hits do 20%
+    Vector2 shieldFacing = Vector2.left;
+    public Vector2 ShieldFacing { get { return shieldFacing; } }
+    SpriteRenderer shieldBar;           // a pale bar on the shield side, so the player can see where it points
+    float blockFxCd;
 
     void OnEnable() { All.Add(this); }
     void OnDisable() { All.Remove(this); }
@@ -170,7 +203,17 @@ public class FoeController : MonoBehaviour
                 m[(int)Attr.Puncture] = 0.4f; m[(int)Attr.Impact] = 2f; break;
             case FoeType.Charger:
                 m[(int)Attr.Impact] = 0.4f; m[(int)Attr.Frozen] = 2f; break;
+            case FoeType.Slime:
+            case FoeType.SlimeMini:
+                m[(int)Attr.Impact] = 0.4f; m[(int)Attr.Frozen] = 2f; break;
+            case FoeType.Imp:
+                m[(int)Attr.Fire] = 0.3f; m[(int)Attr.Void] = 2f; break;
+            case FoeType.Necromancer:
+                m[(int)Attr.Void] = 0.4f; m[(int)Attr.Shock] = 2f; break;
+            case FoeType.Shielder:
+                m[(int)Attr.Poison] = 2f; break;      // the front block is in Damage (it depends on where the hero is)
             case FoeType.Boss:
+            case FoeType.Warchief:
                 m[(int)Attr.Slash] = 0.5f; m[(int)Attr.Puncture] = 0.5f; m[(int)Attr.Fire] = 0.5f; m[(int)Attr.Frozen] = 0.7f; m[(int)Attr.Impact] = 0.5f;
                 m[(int)Attr.Shock] = 0.6f; m[(int)Attr.Poison] = 0.6f; m[(int)Attr.Void] = 0.6f;
                 m[(int)BossWeak[phase]] = 2.2f;
@@ -188,6 +231,7 @@ public class FoeController : MonoBehaviour
         rb.gravityScale = 0f;
         rb.freezeRotation = true;
         CircleCollider2D col = gameObject.AddComponent<CircleCollider2D>();
+        bodyCol = col;
 
         // feedback #16: enemies don't physically push the hero around (contact damage still works, like Soul Knight)
         Collider2D heroCol = target != null ? target.GetComponent<Collider2D>() : null;
@@ -207,8 +251,26 @@ public class FoeController : MonoBehaviour
                 hp = 65f; speed = 2.2f; radius = 0.62f; baseColor = new Color(1f, 0.68f, 0.44f); rb.mass = 6f;
                 rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
                 break;
+            case FoeType.Slime:
+                hp = 30f; speed = 2.0f; radius = 0.42f; baseColor = new Color(0.45f, 0.85f, 0.8f); rb.mass = 1.5f; break;
+            case FoeType.SlimeMini:
+                hp = 10f; speed = 2.6f; radius = 0.26f; baseColor = new Color(0.45f, 0.85f, 0.8f); rb.mass = 0.6f; break;
+            case FoeType.Imp:
+                hp = 26f; speed = 3.2f; radius = 0.36f; baseColor = new Color(1f, 0.55f, 0.25f); rb.mass = 0.8f; break;
+            case FoeType.Necromancer:
+                hp = 40f; speed = 1.3f; radius = 0.42f; baseColor = new Color(0.3f, 0.75f, 0.65f); rb.mass = 1f; break;
+            case FoeType.Shielder:
+                hp = 55f; speed = 1.7f; radius = 0.55f; baseColor = new Color(0.85f, 0.35f, 0.3f); rb.mass = 5f; break;
+            case FoeType.Warchief:
+                hp = 520f; speed = 1.9f; radius = 1.2f; baseColor = new Color(0.55f, 0.75f, 0.4f); rb.mass = 30f;
+                rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
+                break;
             default:
-                hp = 420f; speed = 1.8f; radius = 1.3f; baseColor = new Color(0.92f, 0.92f, 0.95f); rb.mass = 30f; break;
+                hp = 420f; speed = 1.8f; radius = 1.3f; baseColor = new Color(0.92f, 0.92f, 0.95f); rb.mass = 30f;
+                // the last stage's Warden is harder: more HP, 2 more bones per ring, rings come 0.3 s sooner
+                hardWarden = RoomDirector.Instance != null && RoomDirector.Instance.Stage >= RoomDirector.StageCount;
+                if (hardWarden) hp = HardWardenHp;
+                break;
         }
         maxHp = hp;
         col.radius = radius;
@@ -222,10 +284,13 @@ public class FoeController : MonoBehaviour
         bodySr = SpriteFactory.Make("Body", foeTile != null ? foeTile : SpriteFactory.Circle, baseColor,
                                     Vector2.one * radius * (foeTile != null ? 2.6f : 2f), 10, transform)
                               .GetComponent<SpriteRenderer>();
-        // Pixel Crawler sprite (animated, faces the hero). Stays white so the art keeps its own colors; hits flash red.
-        if (PixelArt.DressFoe(bodySr, t))
+        // Pixel Crawler sprite (animated, faces the hero), or a one-picture enemy (ExtraFoes).
+        // Stays white so the art keeps its own colors; hits flash red. (The atlas Charger keeps its orange tint,
+        // so it doesn't look like the Brute; the minotaur picture needs none.)
+        bool onePicture = ExtraFoes.Dress(bodySr, t);
+        if (onePicture || PixelArt.DressFoe(bodySr, t))
         {
-            if (t != FoeType.Charger) baseColor = Color.white;
+            if (onePicture || t != FoeType.Charger) baseColor = Color.white;
             bodySr.color = baseColor;
             flashColor = new Color(1f, 0.5f, 0.5f);
             gameObject.AddComponent<StatusFx>().Setup(this);
@@ -238,13 +303,30 @@ public class FoeController : MonoBehaviour
                                    .GetComponent<SpriteRenderer>();
             aimLine.enabled = false;
         }
-        else if (t == FoeType.Mage)
+        else if (t == FoeType.Mage || t == FoeType.Necromancer)
         {
             castRing = SpriteFactory.Make("CastRing", SpriteFactory.Circle, new Color(0.8f, 0.45f, 1f, 0.35f), Vector2.one * radius * 3f, 8, transform)
                                     .GetComponent<SpriteRenderer>();
             if (PixelFx.Dress(castRing, Fx.RuneCircle, radius * 3f, 0)) castRingK = 1f / 3f;      // the rune circle picture is 3 units across
             castRing.enabled = false;
         }
+
+        // new enemies: start timers off so a group doesn't act in step
+        hopT = -Random.Range(0f, HopRest);
+        if (t == FoeType.Necromancer) shootT = Random.Range(1.5f, 3f);       // first summon comes quickly
+        if (t == FoeType.Shielder)
+        {
+            if (target != null)
+            {
+                Vector2 toHero = (Vector2)(target.transform.position - transform.position);
+                if (toHero.sqrMagnitude > 0.0001f) shieldFacing = toHero.normalized;
+            }
+            shieldBar = SpriteFactory.Make("ShieldSide", SpriteFactory.Square, new Color(0.85f, 0.9f, 1f, 0.55f),
+                                           new Vector2(0.1f, radius * 1.8f), 11, transform).GetComponent<SpriteRenderer>();
+            PlaceShieldBar();
+        }
+
+        if (IsBossType(t)) SetupBoss();
 
         // little details so each type reads differently (only needed for the circle placeholders)
         if (foeTile != null && t != FoeType.Boss) return;
@@ -267,8 +349,6 @@ public class FoeController : MonoBehaviour
                 hat.transform.localRotation = Quaternion.Euler(0f, 0f, 45f);
                 break;
             case FoeType.Boss:
-                auraSr = SpriteFactory.Make("Aura", SpriteFactory.Circle, Color.white, Vector2.one * radius * 2.6f, 9, transform)
-                                      .GetComponent<SpriteRenderer>();
                 if (foeTile == null)
                 {
                     GameObject h1 = SpriteFactory.Make("HornL", SpriteFactory.Square, new Color(1f, 0.8f, 0.2f), new Vector2(0.25f, 0.8f), 11, transform);
@@ -301,7 +381,10 @@ public class FoeController : MonoBehaviour
         if (stunImmuneT > 0f) stunImmuneT -= dt;
         if (slowImmuneT > 0f) slowImmuneT -= dt;
         if (resistMsgT > 0f) resistMsgT -= dt;
-        if (type == FoeType.Boss) RockPillar.SmashNear(transform.position, radius);
+        if (blinkCd > 0f) blinkCd -= dt;
+        if (anchorT > 0f) anchorT -= dt;
+        if (blockFxCd > 0f) blockFxCd -= dt;
+        if (IsBoss) RockPillar.SmashNear(transform.position, radius);
         if (UpdateLink(dt)) return;     // the chain's damage over time killed it
         if (UpdateCurse(dt)) return;    // the curse's damage over time killed it
         if (burnT > 0f)
@@ -354,6 +437,31 @@ public class FoeController : MonoBehaviour
                 case FoeType.Charger:
                     vel = UpdateCharge(pos, dir, dist, dt);
                     break;
+
+                case FoeType.Slime:
+                case FoeType.SlimeMini:
+                    vel = UpdateHop(dir, dt);
+                    TryContact(pos, dist, type == FoeType.Slime ? 8f : 4f, 0.8f);
+                    break;
+
+                case FoeType.Imp:
+                    vel = UpdateImp(pos, dir, dist, dt);
+                    break;
+
+                case FoeType.Necromancer:
+                    vel = UpdateNecro(pos, dir, dist, dt);
+                    break;
+
+                case FoeType.Shielder:
+                    {
+                        // turns slowly toward the hero, so a dash around it reaches its back
+                        float turn = Vector2.SignedAngle(shieldFacing, dir);
+                        float step = ShieldTurn * dt;
+                        shieldFacing = (Vector2)(Quaternion.Euler(0f, 0f, Mathf.Clamp(turn, -step, step)) * shieldFacing);
+                        vel = dir * speed;
+                        TryContact(pos, dist, 12f, 0.9f);
+                        break;
+                    }
 
                 case FoeType.Archer:
                     {
@@ -435,14 +543,8 @@ public class FoeController : MonoBehaviour
                     break;
 
                 case FoeType.Boss:
-                    vel = dir * (speed * (1f + 0.3f * phase));
-                    TryContact(pos, dist, 18f, 1f);
-                    shootT -= dt;
-                    if (shootT <= 0f)
-                    {
-                        Ring(8 + 2 * phase);
-                        shootT = 2.6f - 0.4f * phase;
-                    }
+                case FoeType.Warchief:
+                    vel = UpdateBoss(pos, hpos, dir, dist, dt);
                     break;
             }
 
@@ -454,7 +556,9 @@ public class FoeController : MonoBehaviour
         else rb.linearVelocity = vel * (slowT > 0f ? 0.4f : 1f) * (poisonT > 0f ? ElementProcs.PoolSlow : 1f);
 
         if (type == FoeType.Charger && windingUp)
-            bodySr.color = Mathf.Repeat((ChargeWindup - windupT) * 10f, 1f) < 0.5f ? Color.white : baseColor;
+            bodySr.color = Mathf.Repeat((ChargeWindup - windupT) * 10f, 1f) < 0.5f ? Color.white : ChargeFlash;   // blinks before it charges
+        else if (IsBoss && windingUp)
+            bodySr.color = Mathf.Repeat(Time.time * 10f, 1f) < 0.5f ? Color.white : ChargeFlash;                  // a boss blinks before every move
         else if (flash > 0f) bodySr.color = flashColor;
         else if (stunT > 0f) bodySr.color = frozenLook ? Color.Lerp(baseColor, new Color(0.6f, 0.9f, 1f), 0.75f)
                                                         : Color.Lerp(baseColor, new Color(0.55f, 0.55f, 0.6f), 0.6f);
@@ -465,6 +569,7 @@ public class FoeController : MonoBehaviour
         else bodySr.color = baseColor;
 
         UpdateStatusArt();
+        if (shieldBar != null) PlaceShieldBar();
 
         if (auraSr != null)
         {
@@ -514,12 +619,175 @@ public class FoeController : MonoBehaviour
         return dir * speed;
     }
 
-    void OnCollisionEnter2D(Collision2D collision) { CheckChargeImpact(collision); }
+    // ---------------- Slime: hop, rest, hop ----------------
+    Vector2 UpdateHop(Vector2 dir, float dt)
+    {
+        hopT -= dt;
+        if (hopT <= -HopRest) { hopT = HopTime; hopDir = dir; }      // jump toward where the hero is now
+        return hopT > 0f ? hopDir * speed * HopBoost : Vector2.zero;
+    }
+
+    // dies: two small slimes pop out - unless it was chilled / frozen, then it shatters
+    void SplitOrShatter()
+    {
+        Vector2 p = transform.position;
+        if (Chilled)
+        {
+            ExtraFx.Play("shatter", p, Vector2.one * Mathf.Max(0.6f, radius * 1.6f), 0f, 19, false);
+            HudView.Float(p + Vector2.up * (radius + 0.5f), "SHATTERED", CombatData.AttrColor(Attr.Frozen));
+            return;
+        }
+        if (RoomDirector.Instance == null) return;
+        Vector2 side = hero != null ? (Vector2)(hero.transform.position) - p : Vector2.right;
+        side = side.sqrMagnitude > 0.0001f ? new Vector2(-side.y, side.x).normalized : Vector2.up;
+        RoomDirector.Instance.QueueAdd(FoeType.SlimeMini, p + side * 0.45f);
+        RoomDirector.Instance.QueueAdd(FoeType.SlimeMini, p - side * 0.45f);
+    }
+
+    // ---------------- Imp: circles at mid range, flashes, throws a fireball ----------------
+    Vector2 UpdateImp(Vector2 pos, Vector2 dir, float dist, float dt)
+    {
+        Vector2 side = new Vector2(-dir.y, dir.x) * strafeDir;
+        if (NearWall(pos, 0.9f) && Vector2.Dot(side, OutOfWall(pos)) < 0f) strafeDir = -strafeDir;
+        side = new Vector2(-dir.y, dir.x) * strafeDir;
+
+        if (windingUp)
+        {
+            windupT -= dt;
+            flash = 0.05f;                                  // flashes before it throws
+            if (windupT <= 0f)
+            {
+                windingUp = false;
+                BoltProjectile.Create(pos + dir * (radius + 0.2f), dir, 7.5f, 8f, null, 0.16f, false,
+                                      new Color(1f, 0.55f, 0.2f), 0, 0f, ShotLook.Orb).SetSource(this);
+                shootT = ImpShotCd;
+                if (Random.value < 0.4f) strafeDir = -strafeDir;
+            }
+            return side * speed * 0.2f;
+        }
+
+        Vector2 v;
+        if (dist < 4.5f) v = (side * 0.8f - dir * 0.6f).normalized * speed;          // too close: back off while circling
+        else if (dist > 7.5f) v = (dir * 0.8f + side * 0.4f).normalized * speed;    // too far: close in while circling
+        else v = side * speed * 0.7f;
+
+        shootT -= dt;
+        if (shootT <= 0f && dist < 10f) { windingUp = true; windupT = ImpWindup; }
+        return v;
+    }
+
+    // hit: blink to a spot nearby (not when pinned by Void, stunned, or blinked recently)
+    void ImpReact(List<Attr> attrs)
+    {
+        if (attrs.Contains(Attr.Void))
+        {
+            if (anchorT <= 0f) HudView.Float(transform.position + Vector3.up * (radius + 0.9f), "PINNED", ElementProcs.VoidColor);
+            anchorT = ImpAnchorTime;
+            return;
+        }
+        if (anchorT > 0f || blinkCd > 0f || stunT > 0f) return;
+
+        Vector2 from = transform.position;
+        Vector2 hpos = hero != null ? (Vector2)hero.transform.position : from;
+        Vector2 c = RoomDirector.Center;
+        for (int i = 0; i < 12; i++)
+        {
+            float a = Random.Range(0f, Mathf.PI * 2f);
+            Vector2 to = from + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * Random.Range(3f, 4.5f);
+            if (Mathf.Abs(to.x - c.x) > RoomDirector.RoomW / 2f - 1.5f || Mathf.Abs(to.y - c.y) > RoomDirector.RoomH / 2f - 1.5f) continue;
+            if (Vector2.Distance(to, hpos) < 2.5f) continue;
+
+            ExtraFx.Play("blinkout", from, Vector2.one * 0.8f, 0f, 19, false);
+            rb.position = to;
+            transform.position = to;
+            ExtraFx.Play("blinkin", to, Vector2.one * 0.8f, 0f, 19, false);
+            blinkCd = ImpBlinkCd;
+            knockT = 0f;
+            return;
+        }
+    }
+
+    // ---------------- Necromancer: keeps away, raises skeletons, or throws a slow bolt when it has enough ----------------
+    Vector2 UpdateNecro(Vector2 pos, Vector2 dir, float dist, float dt)
+    {
+        minions.RemoveAll(m => m == null || m.IsDead);
+
+        if (windingUp)
+        {
+            windupT -= dt;
+            flash = 0.05f;
+            float p = 1f - Mathf.Clamp01(windupT / NecroWindup);
+            castRing.transform.localScale = Vector3.one * radius * (3.6f - 1.2f * p) * castRingK;
+            castRing.color = new Color(0.4f, 1f, 0.6f, 0.3f + 0.4f * p);
+            if (windupT <= 0f)
+            {
+                windingUp = false;
+                castRing.enabled = false;
+                Summon(pos, dir);
+                shootT = NecroSummonCd;
+            }
+            return Vector2.zero;
+        }
+
+        Vector2 v = Vector2.zero;
+        if (dist < 7f) v = -dir * speed;
+        else if (dist > 10f) v = dir * speed;
+        if (NearWall(pos, 0.9f) && dist < 7f) v = new Vector2(-dir.y, dir.x) * strafeDir * speed;   // cornered: slide sideways
+
+        shootT -= dt;
+        if (shootT <= 0f)
+        {
+            if (minions.Count + NecroPerCast <= NecroMaxMinions)
+            {
+                windingUp = true;
+                windupT = NecroWindup;
+                castRing.enabled = true;
+            }
+            else
+            {
+                BoltProjectile.Spawn(pos + dir * (radius + 0.2f), dir, 5.5f, 6f, null, 0.16f, false, new Color(0.45f, 1f, 0.6f), 0, 0f).SetSource(this);
+                shootT = NecroBoltCd;
+            }
+        }
+        return v;
+    }
+
+    void Summon(Vector2 pos, Vector2 dir)
+    {
+        if (RoomDirector.Instance == null) return;
+        Vector2 side = new Vector2(-dir.y, dir.x);
+        for (int i = 0; i < NecroPerCast; i++)
+        {
+            Vector2 at = pos + dir * 1.1f + side * (i == 0 ? 0.8f : -0.8f);         // in front of it, toward the hero
+            ExtraFx.Play("summon", at, Vector2.one * 0.9f, 0f, 19, false);
+            FoeController f = RoomDirector.Instance.SpawnAdd(FoeType.SkeletonSwarm, at);
+            if (f != null) minions.Add(f);
+        }
+    }
+
+    // ---------------- Shield Orc ----------------
+    void PlaceShieldBar()
+    {
+        shieldBar.transform.localPosition = (Vector3)(shieldFacing * (radius + 0.12f));
+        shieldBar.transform.localRotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(shieldFacing.y, shieldFacing.x) * Mathf.Rad2Deg);
+        shieldBar.enabled = !dead;
+    }
+
+    // a Slash / Puncture hit from in front of the shield (judged by where the hero stands)
+    bool ShieldBlocks(List<Attr> attrs)
+    {
+        if (type != FoeType.Shielder || hero == null || stunT > 0f) return false;
+        if (!attrs.Contains(Attr.Slash) && !attrs.Contains(Attr.Puncture)) return false;
+        Vector2 toHero = hero.transform.position - transform.position;
+        return toHero.sqrMagnitude > 0.0001f && Vector2.Angle(shieldFacing, toHero) < ShieldArc;
+    }
+
+    void OnCollisionEnter2D(Collision2D collision) { CheckChargeImpact(collision); CheckWarchiefWall(collision); }
     void OnCollisionStay2D(Collision2D collision) { CheckChargeImpact(collision); }
 
     void CheckChargeImpact(Collision2D collision)
     {
-        if (chargeT <= 0f || IsStunned || dead || RoomDirector.State != GState.Playing) return;
+        if (type != FoeType.Charger || chargeT <= 0f || IsStunned || dead || RoomDirector.State != GState.Playing) return;
         if (!RoomDirector.Instance.IsDungeonWall(collision.collider)) return;
 
         for (int i = 0; i < collision.contactCount; i++)
@@ -601,7 +869,8 @@ public class FoeController : MonoBehaviour
     public void Pull(Vector2 center, float step)
     {
         if (dead) return;
-        if (type == FoeType.Boss) step *= 0.5f;
+        if (airborne) return;                       // mid-jump: can't be pulled
+        if (IsBoss) step *= 0.5f;
         else if (type == FoeType.Brute) step *= 0.75f;
         Vector2 p = rb.position, to = center - p;
         float d = to.magnitude;
@@ -620,7 +889,7 @@ public class FoeController : MonoBehaviour
 
     public void Knockback(Vector2 dir, float push)
     {
-        if (dead || type == FoeType.Boss || dir.sqrMagnitude < 0.0001f) return;
+        if (dead || IsBoss || dir.sqrMagnitude < 0.0001f) return;
         if (type == FoeType.Charger)
         {
             if (IsStunned) return;
@@ -635,8 +904,8 @@ public class FoeController : MonoBehaviour
     // stun (frozen = shown as ice). The boss is only stunned half as long, then resists stuns for a while.
     public void Stun(float t, bool frozen = false)
     {
-        if (dead || t <= 0f) return;
-        if (type == FoeType.Boss)
+        if (dead || t <= 0f || airborne) return;
+        if (IsBoss)
         {
             if (stunImmuneT > 0f) { ShowResist(); return; }
             t *= 0.5f;
@@ -657,15 +926,15 @@ public class FoeController : MonoBehaviour
     // fear: runs away from the hero. The boss isn't scared.
     public void Fear(float t)
     {
-        if (dead || t <= 0f || type == FoeType.Boss) return;
+        if (dead || t <= 0f || IsBoss) return;
         fearT = Mathf.Max(fearT, t);
     }
 
     // quiet = don't show RESIST (element hits land constantly, the boss would say it every second)
     public void Chill(float t, bool quiet = false)
     {
-        if (dead || t <= 0f) return;
-        if (type == FoeType.Boss)
+        if (dead || t <= 0f || airborne) return;
+        if (IsBoss)
         {
             if (slowImmuneT > 0f) { if (!quiet) ShowResist(); return; }
             slowImmuneT = t + BossCcImmunity;
@@ -759,6 +1028,7 @@ public class FoeController : MonoBehaviour
 
     void CancelWindup()
     {
+        if (bossMove != BossMove.None) EndMove();    // a stun interrupts a boss move (not a jump in the air: it can't be stunned then)
         if (!windingUp && chargeT <= 0f) return;
         windingUp = false;
         chargeT = 0f;
@@ -962,15 +1232,275 @@ public class FoeController : MonoBehaviour
         }
     }
 
-    void Ring(int n)
+    void Ring(int n) { Ring(n, transform.position, new Color(1f, 0.4f, 0.25f)); }
+
+    void Ring(int n, Vector2 pos, Color color)
     {
-        Vector2 pos = transform.position;
         float off = Random.Range(0f, 360f);
         for (int i = 0; i < n; i++)
         {
             float a = (off + i * 360f / n) * Mathf.Deg2Rad;
             Vector2 d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
-            BoltProjectile.Create(pos + d * (radius + 0.2f), d, 5f, 8f, null, 0.18f, false, new Color(1f, 0.4f, 0.25f), 0, 0f, ShotLook.Bone).SetSource(this);
+            BoltProjectile.Create(pos + d * (radius + 0.2f), d, 5f, 8f, null, 0.18f, false, color, 0, 0f, ShotLook.Bone).SetSource(this);
+        }
+    }
+
+    // ================================================================ BOSSES
+    // The Warden (FoeType.Boss) and the Orc Warchief share this. Three phases at 66% / 33% HP, each with its own
+    // weakness (the pulsing aura shows it). One move at a time, a 0.6 s pause after each, and every move has a
+    // wind-up (the boss blinks white / red-orange) so melee players can step away in time.
+    enum BossMove { None, Ring, Charge, Slam, Cry }
+    BossMove bossMove;
+    float moveT, moveTotal, gapT, ringCd, chargeCd, slamCd, cryCd;
+    int ringCount;
+    bool phaseRingPending, cryPending, airborne, hardWarden;
+    Vector2 slamFrom, slamTo;
+    SpriteRenderer bossRing, slamMark;
+    CircleCollider2D bodyCol;                                           // a trigger while the Warchief is in the air
+    readonly List<FoeController> adds = new List<FoeController>();
+
+    const float BossGap = 0.6f;                                         // pause after every move
+
+    // ---- Warden ----
+    static readonly float[] WardenRingWindup = { 0.7f, 0.6f, 0.5f };    // per phase
+    const float PhaseRingWindup = 0.6f;                                 // the 12-bone ring when a phase starts
+    const float HardWardenHp = 600f;                                    // the last stage's Warden (normal: 420)
+    float WardenRingCd { get { return 2.6f - 0.4f * phase - (hardWarden ? 0.3f : 0f); } }
+
+    // ---- Orc Warchief ----
+    static readonly float[] WcChargeCd = { 4.5f, 4.0f, 3.5f };
+    const float WcChargeWindup = 0.8f, WcChargeSpeed = 12f, WcChargeTime = 0.8f, WcChargeDmg = 20f, WcChargeRange = 9f;
+    const float WcWallStun = 1.5f;                                      // a wall always stuns him (his stun resistance doesn't apply)
+    static readonly float[] WcSlamCd = { 0f, 7f, 5.5f };                // phase 1: no slam
+    const float WcSlamCrouch = 0.4f, WcSlamAir = 0.6f;                  // the red circle shows for 0.4 + 0.6 = 1.0 s
+    const float WcSlamRadius = 2.0f, WcSlamDmg = 22f;
+    const int WcShards = 8;                                             // phase 3: rock shards from the landing (8 dmg each)
+    const float WcCryWindup = 0.8f, WcCryCd = 15f;
+    const int WcMaxAdds = 2;                                            // Brutes he keeps alive at once (phase 3)
+    static readonly Color RockColor = new Color(0.75f, 0.6f, 0.45f);
+
+    void SetupBoss()
+    {
+        auraSr = SpriteFactory.Make("Aura", SpriteFactory.Circle, Color.white, Vector2.one * radius * 2.6f, 9, transform)
+                              .GetComponent<SpriteRenderer>();
+        // the shrinking circle before a ring of bones
+        bossRing = SpriteFactory.Make("RingWarn", SpriteFactory.Circle, new Color(0.95f, 0.92f, 0.85f, 0.3f), Vector2.one * radius * 3.4f, 8, transform)
+                                .GetComponent<SpriteRenderer>();
+        bossRing.enabled = false;
+        ringCd = 1.5f;
+        if (type == FoeType.Warchief)
+        {
+            // where the jump slam lands
+            slamMark = SpriteFactory.Make("SlamMark", SpriteFactory.Circle, new Color(1f, 0.25f, 0.2f, 0.3f), Vector2.one * WcSlamRadius * 2f, 7, transform)
+                                    .GetComponent<SpriteRenderer>();
+            slamMark.enabled = false;
+            aimLine = SpriteFactory.Make("AimLine", SpriteFactory.Square, new Color(1f, 0.9f, 0.3f, 0.55f), new Vector2(1f, 0.05f), 8, transform)
+                                   .GetComponent<SpriteRenderer>();
+            aimLine.enabled = false;
+            chargeCd = 2f;
+            slamCd = 3f;
+            cryCd = WcCryCd;
+        }
+    }
+
+    Vector2 UpdateBoss(Vector2 pos, Vector2 hpos, Vector2 dir, float dist, float dt)
+    {
+        if (bossMove != BossMove.None) return UpdateBossMove(pos, dir, dist, dt);
+
+        bool chief = type == FoeType.Warchief;
+        float walk = speed * (chief ? 1f + 0.15f * phase : 1f + 0.3f * phase);
+        TryContact(pos, dist, chief ? 16f : 18f, 1f);
+        if (gapT > 0f) { gapT -= dt; return dir * walk * 0.5f; }
+
+        if (phaseRingPending) { phaseRingPending = false; ringCount = 12; StartMove(BossMove.Ring, PhaseRingWindup); return Vector2.zero; }
+        if (cryPending) { cryPending = false; StartCry(pos); return Vector2.zero; }
+
+        if (!chief)
+        {
+            ringCd -= dt;
+            if (ringCd <= 0f)
+            {
+                ringCount = 8 + 2 * phase + (hardWarden ? 2 : 0);
+                StartMove(BossMove.Ring, WardenRingWindup[phase]);
+                return Vector2.zero;
+            }
+            return dir * walk;
+        }
+
+        chargeCd -= dt;
+        slamCd -= dt;
+        if (phase == 2)
+        {
+            cryCd -= dt;
+            if (cryCd <= 0f && AliveAdds() < WcMaxAdds) { StartCry(pos); return Vector2.zero; }
+        }
+        if (phase >= 1 && slamCd <= 0f) { StartSlam(pos, hpos); return Vector2.zero; }
+        if (chargeCd <= 0f && dist <= WcChargeRange)
+        {
+            lockedAim = dir;
+            aimLine.enabled = true;
+            StartMove(BossMove.Charge, WcChargeWindup);
+            DrawAimLine(WcChargeSpeed * WcChargeTime, 0f);
+            return Vector2.zero;
+        }
+        return dir * walk;
+    }
+
+    void StartMove(BossMove m, float windup)
+    {
+        bossMove = m;
+        moveT = moveTotal = windup;
+        windingUp = true;
+        if (m == BossMove.Ring) bossRing.enabled = true;
+    }
+
+    Vector2 UpdateBossMove(Vector2 pos, Vector2 dir, float dist, float dt)
+    {
+        float p = moveTotal > 0f ? 1f - Mathf.Clamp01(moveT / moveTotal) : 1f;
+        switch (bossMove)
+        {
+            case BossMove.Ring:
+                moveT -= dt;
+                bossRing.transform.localScale = Vector3.one * radius * (3.4f - 1.4f * p);
+                bossRing.color = new Color(0.95f, 0.92f, 0.85f, 0.25f + 0.45f * p);
+                if (moveT <= 0f) { Ring(ringCount); EndMove(); }
+                return dir * speed * 0.2f;                                  // nearly stops while it gathers the bones
+
+            case BossMove.Charge:
+                if (windingUp)
+                {
+                    moveT -= dt;
+                    DrawAimLine(WcChargeSpeed * WcChargeTime, p);
+                    if (moveT > 0f) return Vector2.zero;
+                    windingUp = false;
+                    aimLine.enabled = false;
+                    chargeT = WcChargeTime;
+                    contactCd = 0f;
+                }
+                TryContact(pos, dist, WcChargeDmg, 0.8f);
+                chargeT -= dt;
+                if (chargeT <= 0f) { EndMove(); return Vector2.zero; }
+                return lockedAim * WcChargeSpeed;
+
+            case BossMove.Slam:
+                moveT -= dt;
+                slamMark.transform.position = slamTo;
+                slamMark.color = new Color(1f, 0.25f, 0.2f, 0.25f + 0.35f * Mathf.Abs(Mathf.Sin(Time.time * 12f)));
+                if (!airborne)
+                {
+                    if (moveT > 0f) return Vector2.zero;                  // crouching
+                    airborne = true;
+                    windingUp = false;
+                    moveT = moveTotal = WcSlamAir;
+                    invuln = Mathf.Max(invuln, WcSlamAir + 0.05f);         // can't be hit in the air
+                    bodyCol.isTrigger = true;          // passes over enemies and walls; a trigger (not switched off) keeps the hero no-push setting
+                    return Vector2.zero;
+                }
+                rb.MovePosition(Vector2.Lerp(slamFrom, slamTo, 1f - Mathf.Clamp01(moveT / moveTotal)));
+                if (moveT <= 0f) Land();
+                return Vector2.zero;
+
+            case BossMove.Cry:
+                moveT -= dt;
+                if (moveT <= 0f) { CallAdds(); EndMove(); }
+                return Vector2.zero;
+        }
+        return Vector2.zero;
+    }
+
+    // ends the current move (finished, or interrupted by a stun) and starts its cooldown
+    void EndMove()
+    {
+        switch (bossMove)
+        {
+            case BossMove.Ring:
+                bossRing.enabled = false;
+                if (type == FoeType.Boss) ringCd = WardenRingCd;
+                break;
+            case BossMove.Charge:
+                if (aimLine != null) aimLine.enabled = false;
+                chargeT = 0f;
+                chargeCd = WcChargeCd[phase];
+                break;
+            case BossMove.Slam:
+                slamMark.enabled = false;
+                slamCd = WcSlamCd[phase];
+                if (airborne) { airborne = false; bodyCol.isTrigger = false; }
+                break;
+            case BossMove.Cry:
+                cryCd = WcCryCd;
+                break;
+        }
+        bossMove = BossMove.None;
+        windingUp = false;
+        gapT = BossGap;
+    }
+
+    void StartSlam(Vector2 pos, Vector2 hpos)
+    {
+        slamFrom = pos;
+        Vector2 c = RoomDirector.Center;
+        float mx = RoomDirector.RoomW / 2f - radius - 0.5f, my = RoomDirector.RoomH / 2f - radius - 0.5f;
+        slamTo = new Vector2(Mathf.Clamp(hpos.x, c.x - mx, c.x + mx), Mathf.Clamp(hpos.y, c.y - my, c.y + my));   // where the hero stands now
+        airborne = false;
+        slamMark.enabled = true;
+        slamMark.transform.position = slamTo;
+        StartMove(BossMove.Slam, WcSlamCrouch);
+    }
+
+    void Land()
+    {
+        airborne = false;
+        bodyCol.isTrigger = false;
+        ExtraFx.Play("slam", slamTo, Vector2.one * WcSlamRadius * 2f, 0f, 19, false);
+        if (hero != null && Vector2.Distance(hero.transform.position, slamTo) < WcSlamRadius + 0.3f) hero.Hit(WcSlamDmg, slamTo, this);
+        if (phase >= 2) Ring(WcShards, slamTo, RockColor);
+        EndMove();
+    }
+
+    void StartCry(Vector2 pos)
+    {
+        ExtraFx.Play("rage", pos, Vector2.one * radius * 2.5f, 0f, 19, false);
+        HudView.Float(transform.position + Vector3.up * (radius + 1.2f), "WAR CRY!", new Color(1f, 0.6f, 0.3f));
+        StartMove(BossMove.Cry, WcCryWindup);
+    }
+
+    int AliveAdds()
+    {
+        adds.RemoveAll(a => a == null || a.IsDead);
+        return adds.Count;
+    }
+
+    // Brutes come in from the room edges farthest from the hero
+    void CallAdds()
+    {
+        if (RoomDirector.Instance == null || hero == null) return;
+        Vector2 c = RoomDirector.Center, heroPos = hero.transform.position;
+        float ex = RoomDirector.RoomW / 2f - 1.5f, ey = RoomDirector.RoomH / 2f - 1.5f;
+        List<Vector2> spots = new List<Vector2> { c + new Vector2(-ex, 0f), c + new Vector2(ex, 0f), c + new Vector2(0f, ey), c + new Vector2(0f, -ey) };
+        spots.Sort((a, b) => Vector2.Distance(b, heroPos).CompareTo(Vector2.Distance(a, heroPos)));
+        for (int i = 0; i < spots.Count && AliveAdds() < WcMaxAdds; i++)
+        {
+            ExtraFx.Play("summon", spots[i], Vector2.one * 1.2f, 0f, 19, false);
+            FoeController f = RoomDirector.Instance.SpawnAdd(FoeType.Brute, spots[i]);
+            if (f != null) adds.Add(f);
+        }
+    }
+
+    // the Warchief's charge ends against a wall: he's stunned (always - his stun resistance doesn't count here)
+    void CheckWarchiefWall(Collision2D collision)
+    {
+        if (type != FoeType.Warchief || bossMove != BossMove.Charge || windingUp || chargeT <= 0f || dead) return;
+        if (RoomDirector.State != GState.Playing || !RoomDirector.Instance.IsDungeonWall(collision.collider)) return;
+        for (int i = 0; i < collision.contactCount; i++)
+        {
+            if (Vector2.Dot(lockedAim, collision.GetContact(i).normal) >= -0.05f) continue;
+            EndMove();
+            stunT = WcWallStun;
+            frozenLook = false;
+            rb.linearVelocity = Vector2.zero;
+            HudView.Float(transform.position + Vector3.up * (radius + 0.9f), "STUNNED!", new Color(1f, 0.85f, 0.2f));
+            return;
         }
     }
 
@@ -992,6 +1522,18 @@ public class FoeController : MonoBehaviour
         float mult = 0f;
         foreach (Attr a in attrs) mult = Mathf.Max(mult, m[(int)a]);   // best attribute counts
         if (attrs.Count == 0) mult = 1f;
+
+        // Shield Orc: Slash / Puncture from the front hits the shield (a weakness - Poison - still gets through)
+        bool blocked = mult < 1.9f && ShieldBlocks(attrs);
+        if (blocked)
+        {
+            mult = Mathf.Min(mult, ShieldBlock);
+            if (blockFxCd <= 0f)
+            {
+                blockFxCd = 0.25f;
+                ExtraFx.Play("parry", (Vector2)transform.position + shieldFacing * radius, Vector2.one * 0.7f, 0f, 19, false);
+            }
+        }
 
         // a frozen enemy struck by an Impact weapon shatters: double damage and the ice breaks;
         // a brittle one (ice axe) takes +50% from the next hit
@@ -1020,6 +1562,7 @@ public class FoeController : MonoBehaviour
             if (critFxCd <= 0f && ExtraFx.Play("crit", transform.position, Vector2.one * Mathf.Max(1f, radius * 2.2f), ha, 19, false) != null)
                 critFxCd = 0.3f;          // a weak-spot hit flashes (not more than ~3 times a second per enemy)
         }
+        else if (blocked) HudView.Float(above, "BLOCKED " + Mathf.RoundToInt(final), new Color(0.75f, 0.8f, 0.9f));
         else if (mult <= 0.5f) HudView.Float(above, "TOUGH " + Mathf.RoundToInt(final), new Color(0.7f, 0.7f, 0.75f));
         else HudView.Float(above, Mathf.RoundToInt(final).ToString(), Color.white);
 
@@ -1031,6 +1574,14 @@ public class FoeController : MonoBehaviour
             shootT = 1.4f;
             HudView.Float(above + Vector3.up * 0.4f, "INTERRUPTED!", new Color(1f, 0.85f, 0.2f));
         }
+        // a Shock hit breaks the Necromancer's summoning spell
+        if (type == FoeType.Necromancer && windingUp && attrs.Contains(Attr.Shock))
+        {
+            windingUp = false;
+            castRing.enabled = false;
+            shootT = 2f;
+            HudView.Float(above + Vector3.up * 0.4f, "INTERRUPTED!", ElementProcs.ShockColor);
+        }
 
         // element special effects
         if (attrs.Contains(Attr.Frozen)) Chill(CombatData.SlowTime, true);               // Frozen = slows the target (the boss resists repeats)
@@ -1038,7 +1589,8 @@ public class FoeController : MonoBehaviour
         ElementProcs.OnHit(this, dmg, attrs);      // Shock / Poison / Void (ElementFx.cs)
 
         ShareLinkedDamage(final);
-        ApplyDamage(final);
+        if (ApplyDamage(final)) return;
+        if (type == FoeType.Imp) ImpReact(attrs);
     }
 
     // Removes hp, handles death and boss phases. Returns true if this foe died.
@@ -1055,13 +1607,14 @@ public class FoeController : MonoBehaviour
             PassLink();
             if (PixelFx.Available) PixelFx.DustPuff(transform.position, radius * 2.8f);
             else FadeSprite.Spawn(transform.position, Vector2.one * radius * 2.4f, new Color(baseColor.r, baseColor.g, baseColor.b, 0.7f), 0.35f, true);
+            if (type == FoeType.Slime) SplitOrShatter();    // before FoeDied: the halves must count before the room checks if it's clear
             RoomDirector.Instance.FoeDied(this);
             Destroy(gameObject);
             return true;
         }
 
         // boss phases: every phase has a different weakness
-        if (type == FoeType.Boss)
+        if (IsBoss)
         {
             float ratio = hp / maxHp;
             int np = ratio > 0.66f ? 0 : (ratio > 0.33f ? 1 : 2);
@@ -1071,7 +1624,9 @@ public class FoeController : MonoBehaviour
                 invuln = 1f;
                 HudView.Float(transform.position + Vector3.up * 2.4f,
                     "PHASE " + (phase + 1) + "! Weak to " + BossWeak[phase].ToString().ToUpper(), CombatData.AttrColor(BossWeak[phase]));
-                Ring(12);
+                // queued, not done here: this runs inside a hit, and many attacks loop over the enemy list while they hit
+                if (type == FoeType.Boss) phaseRingPending = true;             // 12 bones, after a 0.6 s wind-up
+                if (type == FoeType.Warchief && phase == 2) cryPending = true; // calls his Brutes
             }
         }
         return false;

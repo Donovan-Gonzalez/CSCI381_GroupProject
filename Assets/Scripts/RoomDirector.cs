@@ -723,7 +723,7 @@ public class RoomDirector : MonoBehaviour
             FoeType type = def.foes[i];
             if (type != FoeType.SkeletonSwarm)
             {
-                SpawnFoe(type, type == FoeType.Boss ? BossSpot() : FoeSpawnPoint(0f));
+                SpawnFoe(type, FoeController.IsBossType(type) ? BossSpot() : FoeSpawnPoint(0f));
                 continue;
             }
 
@@ -761,6 +761,45 @@ public class RoomDirector : MonoBehaviour
         GameObject go = new GameObject(type.ToString());
         go.transform.position = position;
         go.AddComponent<FoeController>().Setup(type, Hero);
+    }
+
+    // enemies that appear in the middle of a fight (slime halves, the Necromancer's skeletons).
+    // They count toward clearing the room, so the doors stay locked until they're dead too.
+    public FoeController SpawnAdd(FoeType type, Vector2 position)
+    {
+        if (State != GState.Playing) return null;
+        Remaining++;
+        return MakeAdd(type, position);
+    }
+
+    // Same, but the enemy appears at the end of this frame. Use this from inside a hit (the slime splitting when it
+    // dies): many attacks loop over FoeController.All while they deal damage, and a new enemy joining that list in
+    // the middle of the loop would throw an error. The count goes up right away, so the room can't clear in between.
+    readonly List<KeyValuePair<FoeType, Vector2>> pendingAdds = new List<KeyValuePair<FoeType, Vector2>>();
+    public void QueueAdd(FoeType type, Vector2 position)
+    {
+        if (State != GState.Playing) return;
+        Remaining++;
+        pendingAdds.Add(new KeyValuePair<FoeType, Vector2>(type, position));
+    }
+
+    void FlushAdds()
+    {
+        if (pendingAdds.Count == 0) return;
+        List<KeyValuePair<FoeType, Vector2>> list = new List<KeyValuePair<FoeType, Vector2>>(pendingAdds);
+        pendingAdds.Clear();
+        foreach (KeyValuePair<FoeType, Vector2> a in list) MakeAdd(a.Key, a.Value);
+    }
+
+    FoeController MakeAdd(FoeType type, Vector2 position)
+    {
+        position.x = Mathf.Clamp(position.x, Center.x - RoomW / 2f + 1f, Center.x + RoomW / 2f - 1f);
+        position.y = Mathf.Clamp(position.y, Center.y - RoomH / 2f + 1f, Center.y + RoomH / 2f - 1f);
+        GameObject go = new GameObject(type.ToString());
+        go.transform.position = position;
+        FoeController f = go.AddComponent<FoeController>();
+        f.Setup(type, Hero);
+        return f;
     }
 
     bool NearDoor(Vector2 p, float padding)
@@ -862,6 +901,7 @@ public class RoomDirector : MonoBehaviour
     // Follows the hero and stops at the edge of the dungeon so you never see empty space.
     void LateUpdate()
     {
+        FlushAdds();
         if (cam == null) cam = Camera.main;
         if (cam == null || Hero == null || runtime == null) return;
 
