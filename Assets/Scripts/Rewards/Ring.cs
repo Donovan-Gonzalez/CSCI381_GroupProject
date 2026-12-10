@@ -39,6 +39,31 @@ public class VitalityRing : Ring
     protected override void OnUnequip(HeroController hero) { hero.maxHp -= amount; hero.hp = Mathf.Min(hero.hp, hero.maxHp); }
 }
 
+public class SwiftnessRing : Ring
+{
+    readonly float percent;
+    public SwiftnessRing(float percent)
+    {
+        this.percent = percent;
+        title = "Ring of Swiftness"; desc = "+" + percent + "% move speed.";
+    }
+    // multiply / divide, so it undoes cleanly whatever order rings come off in
+    protected override void OnEquip(HeroController hero) { hero.moveSpeed *= 1f + percent / 100f; }
+    protected override void OnUnequip(HeroController hero) { hero.moveSpeed /= 1f + percent / 100f; }
+}
+
+public class RegenRing : Ring
+{
+    readonly float perSec;
+    public RegenRing(float perSec)
+    {
+        this.perSec = perSec;
+        title = "Ring of Renewal"; desc = "Regenerate " + perSec + " health per second.";
+    }
+    protected override void OnEquip(HeroController hero) { hero.regenPerSec += perSec; }
+    protected override void OnUnequip(HeroController hero) { hero.regenPerSec -= perSec; }
+}
+
 public class SharpnessRing : Ring
 {
     readonly float percent;

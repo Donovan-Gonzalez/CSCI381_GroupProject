@@ -13,7 +13,7 @@ public abstract class Loot : MonoBehaviour
     static readonly DropEntry[] EnemyDrops =
     {
         new DropEntry { chance = 0.15f, spawn = p => HealthOrb.Spawn(p, 10f) },
-        new DropEntry { chance = 0.05f, spawn = p => Chest.Spawn(p, Tier.Heal, Tier.Buff) },
+        new DropEntry { chance = 0.05f, spawn = p => Chest.Spawn(p, Tier.Buff, Tier.Buff) },     // kill chest: buffs (rings) only
     };
 
     // strong enemies roll these too (on top of EnemyDrops): weapon functions come from them

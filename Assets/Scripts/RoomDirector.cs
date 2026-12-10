@@ -999,12 +999,12 @@ public class RoomDirector : MonoBehaviour
     {
         if (r.tier == Tier.Heal) { r.Give(Hero); return; }
         List<RewardOption> opts = new List<RewardOption>();
-        if (r is Ring ring)
+        if (r is Ring ring && Hero.Rings.Count >= HeroController.RingSlots)     // rings full: Accept (then pick one to take off) / Refuse
         {
             opts.Add(new RewardOption { title = "Accept", desc = r.desc, apply = () => AcceptRing(ring), icon = r.icon });
             opts.Add(new RewardOption { title = "Refuse", desc = "Leave the ring.", apply = null, icon = r.icon });
         }
-        else if (r.AskFirst)
+        else if (r.AskFirst && !(r is Ring))     // (a ring with a free slot is just put on, below)
         {
             opts.Add(new RewardOption { title = "Apply", desc = r.desc, apply = () => r.Give(Hero), icon = r.icon });
             opts.Add(new RewardOption { title = "Skip", desc = "Keep what you have.", apply = null, icon = r.icon });

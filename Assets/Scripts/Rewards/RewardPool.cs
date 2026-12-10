@@ -21,9 +21,10 @@ public static class RewardPool
     {
         List<Reward> list = new List<Reward>
         {
-            new HealReward(25f),
             new VitalityRing(20f),          // tier 2 buffs are rings (Ring.cs)
             new SharpnessRing(20f),
+            new SwiftnessRing(20f),
+            new RegenRing(1f),
         };
         // Function: every learnable action of every weapon (action 0 is the default, so start at 1)
         for (int w = 0; w < CombatData.Weapons.Length; w++)
