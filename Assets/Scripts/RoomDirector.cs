@@ -545,12 +545,14 @@ public class RoomDirector : MonoBehaviour
 
             case GState.Playing:
                 // testing keys (editor / development builds only): F6 = a brand new random run, F7 = the same run again,
-                // F8 = skip to the next stage
+                // F8 = skip to the next stage, F9 = all elements, F10 = the current weapon's next action
                 if (Debug.isDebugBuild && Hero != null)
                 {
                     if (kb.f6Key.wasPressedThisFrame) { StartGame(); break; }
                     if (kb.f7Key.wasPressedThisFrame) { StartGame(Seed); break; }
                     if (kb.f8Key.wasPressedThisFrame && Stage < StageCount) { NextStage(); break; }
+                    if (kb.f9Key.wasPressedThisFrame) Hero.DebugAllElements();
+                    if (kb.f10Key.wasPressedThisFrame) Hero.DebugNextAction();
                 }
                 if (Pause.WasPressedThisFrame()) SetState(GState.Paused);
                 UpdateNextArrows();

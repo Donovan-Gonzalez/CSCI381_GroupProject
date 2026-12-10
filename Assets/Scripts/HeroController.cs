@@ -312,6 +312,35 @@ public class HeroController : MonoBehaviour
         w.elementSlot = w.elements.IndexOf(element) + 1;
     }
 
+    // jump the hero to a spot in the room (the shock Dagger Stab's blink), briefly untouchable
+    public void WarpTo(Vector2 to, float untouchable)
+    {
+        Vector2 c = RoomDirector.Center;
+        float hx = RoomDirector.RoomW / 2f - 0.5f, hy = RoomDirector.RoomH / 2f - 0.5f;
+        to.x = Mathf.Clamp(to.x, c.x - hx, c.x + hx);
+        to.y = Mathf.Clamp(to.y, c.y - hy, c.y + hy);
+        rb.position = to;
+        transform.position = to;
+        invuln = Mathf.Max(invuln, untouchable);
+    }
+
+    // ---------------- testing keys (RoomDirector: F9 / F10, editor / development builds only) ----------------
+    // F9: every element at once (shared by all weapons, like a normal element reward); the current weapon gets Fire
+    public void DebugAllElements()
+    {
+        for (int e = 0; e < CombatData.ElementAttrs.Length; e++) AddElement(WeaponSlot, e);
+        Equipped.elementSlot = Equipped.elements.IndexOf(0) + 1;      // Fire first; Up / Down to switch
+        HudView.Float(transform.position + Vector3.up * 1.1f, "ALL ELEMENTS", new Color(1f, 0.85f, 0.3f));
+    }
+
+    // F10: the current weapon's next action (Bow: Piercing Shot -> Triple Shot -> Arrow Rain -> ...)
+    public void DebugNextAction()
+    {
+        OwnedWeapon w = Equipped;
+        SetAction(WeaponSlot, (w.action + 1) % w.Def.actions.Length);
+        HudView.Float(transform.position + Vector3.up * 1.1f, "ACTION: " + w.Def.actions[w.action].name, new Color(1f, 0.85f, 0.3f));
+    }
+
     // ---------------- main loop ----------------
     void Update()
     {
@@ -547,6 +576,7 @@ public class HeroController : MonoBehaviour
             ExtraFx.Play("shatter", foe.transform.position, Vector2.one * 0.5f, 0f, 19, false);
             return 1.5f;
         }
+        if (Equipped.Def.name == "Dagger") return EmberFx.SwingHitMul(f, foe);        // ice Dagger Swing: crit on frozen / chilled
         return 1f;
     }
 
@@ -1034,6 +1064,8 @@ public class HeroController : MonoBehaviour
                 if (!StaffElementShot(f, target, col))
                 {
                     BoltProjectile shot = Shoot(f, Face, col);
+                    if (Equipped.Def.name == "Bow") EmberFx.PiercingShot(f, shot, (Vector2)transform.position + Face * 0.6f, Face);
+                    if (Equipped.Def.name == "Dagger") EmberFx.KnifeThrow(f, shot, transform);
                     if (f.look == ShotLook.Crescent && shot != null)
                     {
                         Attr we;
@@ -1051,13 +1083,22 @@ public class HeroController : MonoBehaviour
                 else StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
                 break;
             case FnKind.Volley:
-                for (int i = 0; i < f.count; i++)
                 {
-                    float a = (i - (f.count - 1) * 0.5f) * f.spread;
-                    Shoot(f, Quaternion.Euler(0f, 0f, a) * Face, col);
+                    if (Equipped.Def.name == "Bow" && EmberFx.TripleClaw(f, (Vector2)transform.position + Face * 0.6f, Face))
+                    {
+                        StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);         // shock: a lightning claw instead of arrows
+                        break;
+                    }
+                    List<BoltProjectile> volley = new List<BoltProjectile>();
+                    for (int i = 0; i < f.count; i++)
+                    {
+                        float a = (i - (f.count - 1) * 0.5f) * f.spread;
+                        volley.Add(Shoot(f, Quaternion.Euler(0f, 0f, a) * Face, col));
+                    }
+                    if (Equipped.Def.name == "Bow") EmberFx.TripleShot(f, volley, (Vector2)transform.position + Face * 0.6f, Face, target);
+                    StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
+                    break;
                 }
-                StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
-                break;
             case FnKind.Boomerang:
                 BoltProjectile axe = BoltProjectile.SpawnBoomerang((Vector2)transform.position + Face * 0.6f, Face, f.speed, f.damage, f.attrs,
                                               f.radius, col, f.range, transform);
@@ -1070,7 +1111,9 @@ public class HeroController : MonoBehaviour
                     // aim a little ahead of a moving target
                     Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
                     Vector2 lead = trb != null ? trb.linearVelocity * 0.3f : Vector2.zero;
-                    AreaStrike.Spawn((Vector2)target.transform.position + lead, f.aoe, f.duration, f.tick, f.damage, f.attrs, col);
+                    Vector2 at = (Vector2)target.transform.position + lead;
+                    if (Equipped.Def.name == "Bow" && EmberFx.ArrowRain(f, at, col)) break;     // element version (DESIGN.md §7)
+                    AreaStrike.Spawn(at, f.aoe, f.duration, f.tick, f.damage, f.attrs, col);
                     break;
                 }
             case FnKind.Chant:
@@ -1126,7 +1169,9 @@ public class HeroController : MonoBehaviour
                     bool last = Ammo <= 1;
                     FunctionDef shot = f;
                     if (last) { shot = f.Clone(); shot.damage *= 2f; }
-                    Shoot(shot, Face, last ? new Color(1f, 0.85f, 0.3f) : col);
+                    Vector2 muzzle = (Vector2)transform.position + Face * 0.6f;
+                    if (!(last && EmberFx.Railgun(shot, muzzle, Face)))      // shock: the 6th shot is a railgun line instead of a bullet
+                        EmberFx.RevolverShot(shot, Shoot(shot, Face, last ? new Color(1f, 0.85f, 0.3f) : col), last);
                     StartWeaponAnim(3, 0.1f, 0f, 0f, 0f);
                     Ammo--;
                     drumMask &= ~(1 << (drumSteps % 6));     // the chamber at the top is now empty; the drum turns
@@ -1146,7 +1191,13 @@ public class HeroController : MonoBehaviour
                     Rigidbody2D trb = target.GetComponent<Rigidbody2D>();
                     Vector2 lead = trb != null ? trb.linearVelocity * (f.flight + f.delay) * 0.6f : Vector2.zero;
                     Vector2 at = (Vector2)target.transform.position + lead;
-                    BombThrow.Spawn((Vector2)transform.position + Face * 0.4f, at, f.flight, f.delay, f.damage, f.aoe, f.attrs, col);
+                    if (Equipped.Def.name == "Firearms" && EmberFx.FootMine(f, transform.position))   // fire: a landmine under your feet, not thrown
+                    {
+                        StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
+                        break;
+                    }
+                    BombThrow bt = BombThrow.Spawn((Vector2)transform.position + Face * 0.4f, at, f.flight, f.delay, f.damage, f.aoe, f.attrs, col);
+                    EmberFx.Grenade(f, bt, col);                     // landmine / freeze / shock / gas / singularity
                     StartWeaponAnim(3, 0.16f, 0f, 0f, 0f);
                     break;
                 }
@@ -1160,9 +1211,11 @@ public class HeroController : MonoBehaviour
                     float first = Mathf.Max(1.5f, dist - f.spread * (f.count - 1) * 0.5f);
                     Vector2 start = from + dir * (first - f.spread);
                     Vector2 end = from + dir * (first + f.spread * f.count);
-                    BomberShadow.Spawn(start, end, f.delay + f.tick * f.count);
+                    if (!EmberFx.OwnPlane(f)) BomberShadow.Spawn(start, end, f.delay + f.tick * f.count);
+                    Vector2 rowA = from + dir * first, rowB = from + dir * (first + f.spread * (f.count - 1));
+                    if (EmberFx.Bomber(f, rowA, rowB, start, end, col)) { StartWeaponAnim(3, 0.25f, 0f, 0f, 0f); break; }   // storm / seeds / airship
                     for (int i = 0; i < f.count; i++)
-                        Blast.Spawn(from + dir * (first + f.spread * i), f.aoe, f.delay + f.tick * i, f.damage, f.attrs, col);
+                        Blast.Spawn(from + dir * (first + f.spread * i), f.aoe, f.delay + f.tick * i, f.damage, f.attrs, col).noPlace = true;
                     StartWeaponAnim(3, 0.25f, 0f, 0f, 0f);         // raises the radio
                     break;
                 }
@@ -1227,7 +1280,10 @@ public class HeroController : MonoBehaviour
             bool wasPoisoned = foe.Poisoned;
             Attr swe;
             ElementProcs.Suppress = (Equipped.Def.name == "Sword" || Equipped.Def.name == "Axe") && f.arc < 360f && KnightFx.Element(f.attrs, out swe);
+            bool placeWas = ElementProcs.NoPlace;
+            ElementProcs.NoPlace = placeWas || Equipped.Def.name == "Dagger";      // Ember: no generic poison pool / black hole
             foe.Damage(f.damage * hitMul, f.attrs, true);
+            ElementProcs.NoPlace = placeWas;
             ElementProcs.Suppress = false;
             if (f.knockback > 0f) foe.Knockback(to, f.knockback);
             arcHits.Add(foe);
@@ -1239,10 +1295,11 @@ public class HeroController : MonoBehaviour
         // blade sweep from one side of the fan to the other; consecutive swings alternate direction
         col.a = f.arc >= 360f ? 0.55f : 0.75f;
         int sd = f.arc >= 360f ? 1 : swingDir;
-        SwingFx.Spawn(transform, Angle(Face), f.arc, f.reach, col, sd, f.attrs, Equipped.Def.name == "Sword" || Equipped.Def.name == "Axe");
+        SwingFx.Spawn(transform, Angle(Face), f.arc, f.reach, col, sd, f.attrs, Equipped.Def.name == "Sword" || Equipped.Def.name == "Axe" || Equipped.Def.name == "Dagger");
         StartWeaponAnim(1, f.arc >= 360f ? 0.22f : 0.16f, f.arc, sd, f.reach);
         swingDir = -swingDir;
         ArcElement(f);
+        if (Equipped.Def.name == "Dagger") EmberFx.DaggerSwing(f, arcHits, pos, Face, sd);
     }
 
     // straight line that pierces every enemy in it
@@ -1261,12 +1318,17 @@ public class HeroController : MonoBehaviour
             if (along < -foe.radius || along > f.reach + foe.radius) continue;
             if (side > f.width + foe.radius) continue;
             ElementProcs.Suppress = swordSpecial;
-            foe.Damage(f.damage, f.attrs, true);
+            bool placeWas = ElementProcs.NoPlace;
+            ElementProcs.NoPlace = placeWas || Equipped.Def.name == "Dagger";      // Ember: no generic poison pool / black hole
+            float stabMul = Equipped.Def.name == "Dagger" ? EmberFx.StabHitMul(f, foe) : 1f;   // fire Stab: x1.5 on a burning enemy
+            foe.Damage(f.damage * stabMul, f.attrs, true);
+            ElementProcs.NoPlace = placeWas;
             ElementProcs.Suppress = false;
             if (f.knockback > 0f) foe.Knockback(Face, f.knockback);
             thrustHits.Add(foe);
         }
         ThrustElement(f);
+        if (Equipped.Def.name == "Dagger") EmberFx.DaggerStab(this, f, thrustHits, pos, Face);
 
         // sharp spike shooting out from the hero toward the target (wide at the base, needle tip at full reach)
         StartWeaponAnim(2, 0.22f, 0f, 0f, f.reach);

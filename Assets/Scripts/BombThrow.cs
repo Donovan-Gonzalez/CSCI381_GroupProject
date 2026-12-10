@@ -12,7 +12,11 @@ public class BombThrow : MonoBehaviour
     Transform bombVis;
     SpriteRenderer shadow;
 
-    public static void Spawn(Vector2 from, Vector2 to, float flight, float fuse, float damage, float aoe, List<Attr> attrs, Color color)
+    // Firearms x element (EmberFx.Grenade): what happens when it lands instead of the normal blast; Ember: no generic pool / hole
+    public System.Action<Vector2> onLand;
+    public bool noPlace;
+
+    public static BombThrow Spawn(Vector2 from, Vector2 to, float flight, float fuse, float damage, float aoe, List<Attr> attrs, Color color)
     {
         GameObject go = new GameObject("BombThrow");
         go.transform.position = from;
@@ -28,6 +32,15 @@ public class BombThrow : MonoBehaviour
         b.shadow = SpriteFactory.Make("Shadow", SpriteFactory.Circle, new Color(0f, 0f, 0f, 0.35f), new Vector2(0.45f, 0.2f), 6, go.transform)
                                 .GetComponent<SpriteRenderer>();
         b.bombVis = SpriteFactory.Make("Bomb", SpriteFactory.Bomb, Color.white, Vector2.one * 0.5f, 17, go.transform).transform;
+        return b;
+    }
+
+    // the bomb sitting on the ground until its fuse runs out
+    public static void SitBomb(Vector2 at, float fuse)
+    {
+        GameObject sit = SpriteFactory.Make("Bomb", SpriteFactory.Bomb, Color.white, Vector2.one * 0.5f, 17, null);
+        sit.transform.position = at;
+        Object.Destroy(sit, fuse);
     }
 
     void Update()
@@ -46,10 +59,9 @@ public class BombThrow : MonoBehaviour
         if (p < 1f) return;
         // landed: the blast circle + the bomb sitting there until it goes off
         PixelFx.DustPuff(to, 0.9f);
-        Blast.Spawn(to, aoe, fuse, damage, attrs, color);
-        GameObject sit = SpriteFactory.Make("Bomb", SpriteFactory.Bomb, Color.white, Vector2.one * 0.5f, 17, null);
-        sit.transform.position = to;
-        Destroy(sit, fuse);
+        if (onLand != null) { onLand(to); Destroy(gameObject); return; }
+        Blast.Spawn(to, aoe, fuse, damage, attrs, color).noPlace = noPlace;
+        SitBomb(to, fuse);
         Destroy(gameObject);
     }
 }

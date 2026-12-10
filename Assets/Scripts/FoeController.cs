@@ -102,10 +102,21 @@ public class FoeController : MonoBehaviour
     public bool IceBlocked { get { return iceBlock; } }
 
     // the 3rd shard: the enemy is frozen solid in a block of ice
-    public void IceBlock()
+    public void IceBlock() { IceBlock(IceBlockTime); }
+
+    // a frozen enemy is cracked out of the ice (the ice Dagger Swing's crit): the freeze ends
+    public void Thaw()
+    {
+        if (!Frozen) return;
+        stunT = 0f;
+        BreakIce();
+    }
+
+    // frozen solid for `time` seconds (the ice Piercing Shot freezes for 1 s); the next hit shatters it (x3), like the sword's
+    public void IceBlock(float time)
     {
         swordIce = 0;
-        Stun(IceBlockTime, true);
+        Stun(time, true);
         if (!Frozen) return;                      // the boss resisted
         iceBlock = true;
         ExtraFx.Sheet form = ExtraFx.Get("iceform");
@@ -894,14 +905,16 @@ public class FoeController : MonoBehaviour
     public const int BeamVenomMax = 10;
     const float BeamVenomDpsPerStack = 0.9f, BeamVenomTickTime = 0.5f, BeamVenomGrace = 2f, BeamVenomDrainStep = 0.2f;
 
-    public void AddBeamVenom()
+    // n = stacks to add at once (the beam adds 1 at a time; a poison Triple Shot arrow adds 2, acid Arrow Rain 1 per tick)
+    public void AddBeamVenom(int n = 1)
     {
-        if (dead) return;
+        if (dead || n <= 0) return;
         beamVenomIdle = 0f;
         if (beamVenom >= BeamVenomMax) return;
-        beamVenom++;
+        int before = beamVenom;
+        beamVenom = Mathf.Min(BeamVenomMax, beamVenom + n);
         poisonT = Mathf.Max(poisonT, 0.6f);                             // green tint + slow while it is venomed
-        if (beamVenom == 5 || beamVenom == BeamVenomMax)
+        if ((before < 5 && beamVenom >= 5) || beamVenom == BeamVenomMax)
             HudView.Float(transform.position + Vector3.up * (radius + 0.6f), "VENOM x" + beamVenom, CombatData.AttrColor(Attr.Poison));
     }
 

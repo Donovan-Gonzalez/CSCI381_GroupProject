@@ -109,7 +109,7 @@ public class BoltProjectile : MonoBehaviour
         b.baseScale = vis.transform.localScale;
         b.look = look;
         // the hero's arrows and bullets: pixfang arrow / bullet tracer (the element trail stays)
-        if (friendly && look == ShotLook.Arrow) b.Reskin("arrow", 1.3f, Color.white);
+        if (friendly && look == ShotLook.Arrow) b.Reskin("arrow", ArrowScale, Color.white);
         else if (friendly && look == ShotLook.Bullet) b.Reskin("tracer", 0.55f, Color.white);
         // thrown / shot weapons carrying an element shed that element's particles as they fly (easier to see than the trail)
         b.elemTrail = friendly && look != ShotLook.Orb && ExtraFx.Elemental(attrs);
@@ -119,6 +119,7 @@ public class BoltProjectile : MonoBehaviour
     // swap the shot's picture (Homerun ice fan: ice shards). turn = rotation so the picture's front points along the flight
     // swaps the picture for an animated pixfang sheet (head first, keeps pointing where it flies - homing shots curve)
     bool faceFlight;
+    float turnOffset;        // picture angle minus flight angle, kept while it turns (TurnWithFlight)
     ShotLook look;
     bool elemTrail;
     float elemT;
@@ -258,6 +259,27 @@ public class BoltProjectile : MonoBehaviour
     // hooks for weapon x element specials (KnightFx): per enemy hit, every frame in flight, when the axe turns, when it ends
     public System.Action<BoltProjectile, FoeController> onHitFoe;
     public bool noProcs;          // a knight special handles this shot's element itself (no generic chain / pool / black hole)
+    public bool noPlace;          // Ember weapons: no generic poison pool / black hole (the shock chain still happens)
+    public void Ignore(FoeController f) { if (f != null) alreadyHit.Add(f); }     // e.g. ice shards don't hit the enemy they broke on
+    public void SetLife(float seconds) { life = seconds; }                         // short-lived shots (ice shards)
+    public const float ArrowScale = 1.6f;          // the hero's arrows (was 1.3)
+    public int PierceLeft { get { return pierce; } }
+    public void SetPierce(int n) { pierce = n; }
+    public float Speed { get { return speed; } }
+    public void SetSpeed(float s) { speed = s; rb.linearVelocity = rb.linearVelocity.normalized * s; }
+    public void Steer(Vector2 dir) { if (dir.sqrMagnitude > 0.0001f) rb.linearVelocity = dir.normalized * speed; }   // faces where it flies
+    public void ScaleVisual(float k) { if (visual == null) return; visual.localScale *= k; baseScale = visual.localScale; }
+    // flies back to `to` (the hero) right away, hitting enemies on the way - the void Knife Throw's knife coming home
+    public void ReturnTo(Transform to) { boomerang = true; returning = true; owner = to; life = 3f; alreadyHit.Clear(); TurnWithFlight(); }
+
+    // from now on the picture turns with the flight, keeping how it is drawn relative to it (a knife that ricochets / curves home)
+    public void TurnWithFlight()
+    {
+        if (faceFlight || visual == null) return;
+        Vector2 v = rb.linearVelocity;
+        if (v.sqrMagnitude > 0.0001f) turnOffset = visual.eulerAngles.z - Mathf.Atan2(v.y, v.x) * Mathf.Rad2Deg;
+        faceFlight = true;
+    }
     public System.Action<BoltProjectile, float> onFly;
     public System.Action<BoltProjectile> onTurn, onEnd;
     public bool Returning { get { return returning; } }
@@ -299,7 +321,7 @@ public class BoltProjectile : MonoBehaviour
         if (faceFlight && visual != null)
         {
             Vector2 fv = rb.linearVelocity;
-            if (fv.sqrMagnitude > 0.01f) visual.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(fv.y, fv.x) * Mathf.Rad2Deg);
+            if (fv.sqrMagnitude > 0.01f) visual.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(fv.y, fv.x) * Mathf.Rad2Deg + turnOffset);
         }
 
         if (boomerang)
@@ -351,7 +373,10 @@ public class BoltProjectile : MonoBehaviour
 
                 float dmg = CurrentDamage();
                 ElementProcs.Suppress = noProcs;
+                bool placeWas = ElementProcs.NoPlace;
+                ElementProcs.NoPlace = placeWas || noPlace;
                 foe.Damage(dmg, attrs);
+                ElementProcs.NoPlace = placeWas;
                 ElementProcs.Suppress = false;
                 Vector2 hv = rb.linearVelocity;
                 if (look != ShotLook.Bullet || ExtraFx.Play("bulhit", transform.position, Vector2.one * 0.6f, Mathf.Atan2(hv.y, hv.x) * Mathf.Rad2Deg + 180f, 18, false) == null)
