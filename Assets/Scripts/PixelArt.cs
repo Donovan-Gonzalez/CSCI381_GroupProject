@@ -107,7 +107,8 @@ public static class PixelArt
             case FoeType.Imp:
             case FoeType.Necromancer:
             case FoeType.Shielder:
-            case FoeType.Warchief: return false;      // one-picture enemies (ExtraFoes.cs); no picture = circle placeholder
+            case FoeType.Warchief:
+            case FoeType.Lich: return false;      // one-picture enemies (ExtraFoes.cs); no picture = circle placeholder
             default: return Dress(body, Actor.SkeletonWarrior, 2.6f, true);      // The Warden
         }
     }

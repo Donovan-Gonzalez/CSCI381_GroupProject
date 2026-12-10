@@ -64,11 +64,17 @@ Art note: only Brute still uses the atlas `OrcWarrior`. The Shield Orc uses the 
 | Stage | Boss | Weakness by phase | Moves (draft) |
 |---|---|---|---|
 | 1 | The Warden | Slash → Fire → Puncture | (existing) |
-| 2 | Orc Warchief | Puncture → Frozen → Shock | charge + jump slam; calls adds in a later phase |
-| 3 | Skeleton King | Impact → Fire → Void | bone spikes from the ground + summons; enrages in the last phase |
+| 2 | Orc Warchief | Puncture → Frozen → Shock | charge (a wall stuns him), jump slam, calls Brutes — **done** |
+| 3 | Lich (replaces the Skeleton King: the Warden is already a giant skeleton) | Impact → Fire → Void | see below — **code in, needs a play test** |
 | 4+ | Warden (harder) | per phase | reuse |
 
-Still to decide (proposal with numbers before building): HP, damage, cooldowns, ranges, phase thresholds. Art: `orc-chieftain`, `skeleton-king` (16px, ArtInbox).
+**Lich numbers** (agreed): HP 580 · speed 1.6 (×1.3 in phase 3) · radius 1.25 · contact 16 · phases at 66% / 33% · weakness ×2.2.
+Keeps ~4 units from the hero. Moves (wind-up blink + 0.6 s gap like the other bosses):
+- Shadow spike lines (all phases): purple warning strip 7 × 0.8, wind-up 0.7 / 0.7 / 0.5 s, spikes 18 dmg, cooldown 4 / 3.5 / 3 s; 1 line → fan of 2 (±10°) → 3 (±20°).
+- Raise the dead (phase 2+): wind-up 1.0 s, 4 skeletons, max 6 alive, cooldown 12 s.
+- Graves (phase 3): 5 red circles (r 0.9) around the hero, spikes after 0.9–1.3 s, 18 dmg, cooldown 7 s.
+- Phase change: 12 shadow bolts (8 dmg) + dark burst.
+Art: `foe_lich.bytes` (lich-713916, Pixel Art Atlas), spikes = `icespk` tinted purple.
 
 ## 7. Ember weapons × elements (NOT DECIDED)
 
@@ -90,15 +96,15 @@ Recommendation: **A, plus B for Arrow Rain only** if time allows. Decide before 
 ## 9. Assets & licenses (for README)
 
 - VFX: **PixelFX** by Patch — https://github.com/patch-gg/pixelfx — MIT (parts adapted from Hugo Duprez and Hollow Crown, both MIT; the Patch Pixel font is excluded, not used).
-- 16px characters (slime, necromancer, demon-341712, minotaur-786015, orc-chieftain, skeleton-king, …): **source + license to confirm** (Pixel Art Atlas, CC0?).
-- Atlas sprites already in the project: source + license to confirm.
+- 16px enemy sprites (slime, imp/demon, minotaur, necromancer, shield orc, orc chieftain, skeleton king): **Pixel Art Atlas** by Angais (Hugging Face, `Angais/pixel-art-atlas-1.4m`), **CC0**, found via pixfang.online. The dataset is **AI-generated** (Krea 2 Turbo + pixel-art LoRA) — say so in the README.
+- Heroes, Brute/Archer/Mage, floors, walls: **Pixel Crawler – Free Pack** by Anokolisa (already credited in README). Weapon icons / chest: **Kenney 1-Bit Pack** (CC0).
 - Sounds: planned **Kenney / Ninja Adventure** (CC0) — credit anyway.
 - Effects drawn by Claude for this project (sword wave, void rift, recolors): original.
 
 ## 10. Team & open questions
 
 Who does what:
-- **Daniel (+ Claude)**: new enemies, 2 bosses, Ember element effects, design doc.
+- **Daniel (+ Claude)**: new enemies, Orc Warchief + Lich bosses, Ember element effects, design doc.
 - **devaun**: rewards — chests, enemy drops, boss rewards, room rewards. Branch done by **Fri Dec 11**. Build on the existing stage action reward in `RoomDirector`.
 - **xRarex**: sounds (proposed: one `Sfx.cs`, clips in `Assets/Resources/Audio/`, CC0 sources noted) + README credits or the write-up — **to confirm**.
 - Hot files (coordinate before editing): `FoeController.cs`, `RoomDirector.cs`, `RunGenerator.cs`, `HeroController.cs`.
