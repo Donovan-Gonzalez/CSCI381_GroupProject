@@ -38,6 +38,7 @@ public class HeroController : MonoBehaviour
     }
 
     public float maxHp = 100f;
+    public float damageMul = 1f;      // reward buffs: 1 = normal, 1.2 = +20% damage
     public float moveSpeed = 7f;      // was 5.5: the bigger rooms need a faster hero
     public const float SurgeRate = 1.5f;   // attack-speed multiplier while Surge is active (was 1.7, feedback #2)
 

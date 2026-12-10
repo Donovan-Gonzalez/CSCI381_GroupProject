@@ -628,6 +628,7 @@ public class RoomDirector : MonoBehaviour
         foreach (SpiritGhost x in FindObjectsByType<SpiritGhost>()) Destroy(x.gameObject);
         foreach (HomerunBall x in FindObjectsByType<HomerunBall>()) Destroy(x.gameObject);
         foreach (Fissure x in FindObjectsByType<Fissure>()) Destroy(x.gameObject);
+        Loot.ClearAll();                                // dropped loot (health orbs, chests)
         PoisonPool.ClearAll();
         BlackHole.ClearAll();
         ElementProcs.Reset();

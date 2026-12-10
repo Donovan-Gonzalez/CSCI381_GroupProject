@@ -1550,6 +1550,7 @@ public class FoeController : MonoBehaviour
         if (shatter) ExtraFx.Play("shatter", transform.position, Vector2.one * Mathf.Max(0.5f, radius), 0f, 19, false);
 
         float final = dmg * mult;
+        if (hero != null) final *= hero.damageMul;      // reward damage buffs
         if (curseT > 0f) final *= 1f + (curseIce ? IceCurseBonus : CurseBonus);
         flash = 0.08f;
 
@@ -1608,6 +1609,7 @@ public class FoeController : MonoBehaviour
             if (PixelFx.Available) PixelFx.DustPuff(transform.position, radius * 2.8f);
             else FadeSprite.Spawn(transform.position, Vector2.one * radius * 2.4f, new Color(baseColor.r, baseColor.g, baseColor.b, 0.7f), 0.35f, true);
             if (type == FoeType.Slime) SplitOrShatter();    // before FoeDied: the halves must count before the room checks if it's clear
+            Loot.Drop(transform.position);              // enemy drops (health orb / chest)
             RoomDirector.Instance.FoeDied(this);
             Destroy(gameObject);
             return true;
