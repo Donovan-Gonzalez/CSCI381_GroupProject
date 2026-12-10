@@ -12,24 +12,49 @@ Your attacks fire **automatically** at the nearest enemy in range - you just mov
 | **W / A / S / D** | Move |
 | *(automatic)* | Attacks fire on their own at the nearest enemy in range |
 | **Left / Right** | Switch weapon (primary / secondary) |
-| **Up / Down** | Switch element (none / Ignite / Chill) |
-| **Space** | Character ability (Vanguard: Dash, Ember: Surge, Sorcerer: Blink) |
-| **E** | Special (Soul Banner: Soul Burst - release your souls) |
+| **Up / Down** | Switch element (none / the ones you have earned) |
+| **Space** | Character ability (Vanguard: Dash, Ember: Roll, Sorcerer: Blink) |
+| **E** | Special (Ember: Rapid Fire, Soul Banner: Soul Burst, Hammer's Homerun: charge the bat) |
 | **P / Esc** | Pause |
+
+The menus work with the **mouse** too (click a hero or weapon, click again to confirm). **K** opens the keybinds menu, where you can rebind every key.
 
 ### Heroes and weapons
 
 | Hero | Ability | Weapons |
 |---|---|---|
 | **Vanguard** | Dash | Sword, Axe, Hammer |
-| **Ember** | Surge | Bow, Dagger, Firearms |
+| **Ember** | Roll (and Rapid Fire on E) | Bow, Dagger, Firearms |
 | **Sorcerer** | Blink | Staff, Tome, Soul Banner |
 
-Every weapon starts with one action and learns more by clearing rooms. Elements you earn are shared by all of your weapons, including ones you pick up later. Attacks have **attributes** (Slash, Puncture, Impact, Arcane) and can be given an **element** (Ignite / Chill). Enemies are weak to some attributes and tough against others, so switch weapons and elements to hit their weaknesses.
+Every weapon starts with one action and learns more by clearing rooms. Elements you earn are shared by all of your weapons, including ones you pick up later. Attacks have **attributes** (Slash, Puncture, Impact, Arcane) and can be given an **element**. Enemies are weak to some attributes and tough against others, so switch weapons and elements to hit their weaknesses.
+
+### Elements
+
+Elements are earned by clearing rooms and change what an attack does:
+
+| Element | Effect |
+|---|---|
+| **Ignite** | Burns the enemy for 3s |
+| **Chill** | Slows (and can freeze) the enemy |
+| **Shock** | Lightning jumps to the nearest other enemy |
+| **Venom** | Leaves a toxic pool that damages and slows |
+| **Black Hole** | Opens a small black hole that pulls enemies together |
 
 ### Enemies
 
-Brute, Archer and Mage appear in the rooms. **The Warden** is the boss (each stage has its own boss entry; they are all the Warden for now).
+Every enemy resists one attribute and is weak to another (the labels over their heads tell you which):
+
+| Enemy | Resists | Weak to |
+|---|---|---|
+| **Brute** | Slash | Puncture |
+| **Archer** | Puncture | Fire |
+| **Mage** | Fire | Slash |
+| **Skeleton Swarm** | Puncture | Impact |
+| **Charger** | Impact | Frozen |
+| **The Warden** (boss) | changes every phase (Slash, then Fire, then Puncture) - the color of his aura shows the current weakness | |
+
+Each stage has its own boss entry; they are all the Warden for now.
 
 Each room gets a **point budget** that grows with depth and stage, and enemies are picked until the budget is spent (never more than 2 ranged enemies in a room). To add a new enemy type, add it to the `FoeType` enum and add one line to the `Pool` table at the top of `RunGenerator.cs`.
 
@@ -67,12 +92,17 @@ Assets/
     HeroController    the hero: movement, abilities, every weapon action
     FoeController     enemies and the boss
     CombatData        all weapons, actions, elements and numbers
-    HudView           HUD, menus, weapon pick screen, mini-map
+    HudView           HUD, title / hero select, weapon select, reward and pause screens, mini-map
+    KeyBinds          every key is registered here, so it can be rebound in the keybinds menu
     PixelArt          loads the character / floor / wall pixel art
     PixelFx           loads weapon and effect art, particles, beams
+    PixelDraw         weapon icons (sword, axe, dagger, hammer)
+    SpriteFactory     the old placeholder shapes and the Kenney tiles
+    ElementFx         what each element does (burn, freeze, lightning, venom pools, black holes)
+    KnightFx          Sword and Axe attacks for each element
     BoltProjectile    arrows, daggers, orbs, bullets and other shots
     SwingFx, ShockRing, Fissure, RockPillar, AreaStrike, Blast, BombThrow,
-    HomerunBall, SpiritGhost, SoulPickup, ...   individual attack effects
+    HomerunBall, HomerunSpecial, RevolverDrum, BomberShadow, SpiritGhost, SoulPickup, ...   individual attack effects
 ```
 
 ### How the pixel art works
@@ -89,9 +119,10 @@ If you change `PixelFx.cs`, make sure `pixel_fx.bytes` is the matching version -
 
 | Name | Part |
 |---|---|
-| Donovan Gonzalez | Seamless branching map, side rooms and chest, random dungeon generation and 4 stages, pixel art and attack effects |
+| Donovan Gonzalez | Seamless branching map, side rooms and chest, random dungeon generation and 4 stages, title / hero select screen, pixel art and attack effects |
 | Devaun Huff | Keybinds and keybinds menu, room rewards, healing after rooms, chest rewards |
-| Daniel Liu | Sorcerer class, Hammer / Firearms / Soul Banner weapons, playtest fixes and pause menu |
+| Daniel Liu | Sorcerer class, Hammer / Firearms / Soul Banner weapons, elements and weapon x element effects, Ember's Roll and Rapid Fire, Sword / Axe specials, playtest fixes and pause menu |
+| Patricio Landeta | Skeleton Swarm and Charger enemies |
 
 *(Teammates: please fix your own row so it matches what you actually did. Add any new person as a new row.)*
 

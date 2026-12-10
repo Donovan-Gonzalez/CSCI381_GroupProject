@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 // All on-screen UI, drawn with Unity's immediate-mode GUI so there is no Canvas to set up:
 //   title / character select, weapon select, reward screens, in-game controls screen, HUD (portrait + health,
@@ -58,6 +59,7 @@ public class HudView : MonoBehaviour
             floats[i].t += dt;
             if (floats[i].t > 1f) floats.RemoveAt(i);
         }
+        UpdateMenuMouse();
     }
 
     // ------------------------------------------------------------------ helpers
@@ -188,6 +190,7 @@ public class HudView : MonoBehaviour
             label.richText = true;
         }
         if (triUp == null) { triUp = MakeTri(0); triDown = MakeTri(1); triLeft = MakeTri(2); triRight = MakeTri(3); }
+        if (glowTex == null) { glowTex = MakeRadial(false); vignetteTex = MakeRadial(true); }
         if (cam == null) cam = Camera.main;
 
         s = Screen.height / 720f;
@@ -537,9 +540,6 @@ public class HudView : MonoBehaviour
     // ------------------------------------------------------------------ screens
     void DrawControls(Rect area)
     {
-        Box(area, new Color(0.1f, 0.11f, 0.15f, 0.95f), Color.clear, 0f, 8f);
-        Txt(new Rect(area.x + 16f, area.y + 8f, 300f, 24f), "CONTROLS", 18, Gold, TextAnchor.MiddleLeft, true, false);
-
         string[,] rows =
         {
             { HeroController.Move.Keys(), "Move  (that's all your left hand does, plus " + HeroController.Ability.Keys() + ")" },
@@ -551,6 +551,10 @@ public class HudView : MonoBehaviour
             { RoomDirector.Pause.Keys(), "Pause" }
         };
 
+        area.height = 40f + rows.GetLength(0) * 24f + 16f;          // the box grows with the number of rows
+        Box(area, new Color(0.1f, 0.11f, 0.15f, 0.95f), Color.clear, 0f, 8f);
+        Txt(new Rect(area.x + 16f, area.y + 8f, 300f, 24f), "CONTROLS", 18, Gold, TextAnchor.MiddleLeft, true, false);
+
         for (int i = 0; i < rows.GetLength(0); i++)
         {
             float y = area.y + 40f + i * 24f;
@@ -559,54 +563,262 @@ public class HudView : MonoBehaviour
         }
     }
 
+    // ------------------------------------------------------------------ title / hero select
+    Texture2D glowTex, vignetteTex;
+    readonly Rect[] menuRects = new Rect[8];       // the cards drawn this frame (for the mouse)
+    int menuCount;
+    GState menuRectsState = GState.Playing;        // which screen those cards belong to
+    Rect menuButton, menuBack;
+    int hoverCard = -1;
+    bool hoverButton, hoverBack;
+    int lastSelChar = -1;
+    float selChangedAt;
+    int lastSelWeapon = -1;
+    float weaponChangedAt;
+
+    // a soft round blob (white, fades out toward the edge) or, for the vignette, black that fades IN toward the edge
+    static Texture2D MakeRadial(bool vignette)
+    {
+        const int n = 64;
+        Texture2D t = new Texture2D(n, n, TextureFormat.RGBA32, false);
+        t.filterMode = FilterMode.Bilinear;
+        t.wrapMode = TextureWrapMode.Clamp;
+        Color32[] px = new Color32[n * n];
+        for (int y = 0; y < n; y++)
+        {
+            for (int x = 0; x < n; x++)
+            {
+                float dx = (x + 0.5f) / n * 2f - 1f, dy = (y + 0.5f) / n * 2f - 1f;
+                float d = Mathf.Sqrt(dx * dx + dy * dy);
+                float e = Mathf.Clamp01((d - 0.45f) / 0.85f);                     // smoothstep from the middle out to the corners
+                float a = vignette ? e * e * (3f - 2f * e) : Mathf.Pow(Mathf.Clamp01(1f - d), 2f);
+                byte b = (byte)(Mathf.Clamp01(a) * 255f);
+                px[y * n + x] = vignette ? new Color32(0, 0, 0, b) : new Color32(255, 255, 255, b);
+            }
+        }
+        t.SetPixels32(px);
+        t.Apply();
+        return t;
+    }
+
+    void Glow(float cx, float cy, float w, float h, Color c)
+    {
+        GUI.color = c;
+        GUI.DrawTexture(new Rect(cx - w / 2f, cy - h / 2f, w, h), glowTex);
+        GUI.color = Color.white;
+    }
+
+    static float Hash01(float x) { return Mathf.Abs(Mathf.Sin(x * 12.9898f) * 43758.5453f) % 1f; }
+
+    // draws a pixel sprite (flipped if asked) stretched into r
+    void DrawSprite(Rect r, Sprite sp, bool flipX, Color tint)
+    {
+        Texture2D tex = sp.texture;
+        Rect uv = new Rect(sp.rect.x / tex.width, sp.rect.y / tex.height, sp.rect.width / tex.width, sp.rect.height / tex.height);
+        if (flipX) { uv.x += uv.width; uv.width = -uv.width; }
+        GUI.color = tint;
+        GUI.DrawTextureWithTexCoords(r, tex, uv);
+        GUI.color = Color.white;
+    }
+
+    // the dungeon behind the menus: dark stone floor, flickering torch light, drifting embers, dark corners
+    void DrawBackdrop(float t)
+    {
+        Fill(new Rect(0f, 0f, vw, 720f), new Color(0.035f, 0.035f, 0.06f));
+
+        Sprite probe = PixelArt.FloorTile(0);
+        if (probe != null)
+        {
+            const float tile = 64f;
+            for (float y = 0f; y < 720f; y += tile)
+                for (float x = 0f; x < vw; x += tile)
+                    DrawSprite(new Rect(x, y, tile, tile), PixelArt.FloorTile((int)(x / tile) * 7 + (int)(y / tile) * 13), false, new Color(0.34f, 0.36f, 0.47f));
+        }
+
+        float flick = 0.85f + 0.15f * Mathf.Sin(t * 9.3f) * Mathf.Sin(t * 5.1f + 1.3f);
+        Glow(vw / 2f, 330f, 1000f, 620f, new Color(0.25f, 0.30f, 0.55f, 0.20f));
+        Glow(70f, 330f, 520f, 520f, new Color(1f, 0.55f, 0.20f, 0.26f * flick));
+        Glow(vw - 70f, 330f, 520f, 520f, new Color(1f, 0.55f, 0.20f, 0.26f * (1.7f - flick)));
+
+        for (int i = 0; i < 36; i++)                       // embers floating up
+        {
+            float speed = 14f + Hash01(i * 3.1f) * 26f;
+            float yy = 760f - (t * speed + Hash01(i * 7.7f) * 800f) % 800f;
+            float xx = Hash01(i * 1.7f) * vw + Mathf.Sin(t * 0.7f + i) * 14f;
+            float a = Mathf.Clamp01(yy / 200f) * Mathf.Clamp01((760f - yy) / 120f) * 0.8f;
+            float sz = 2f + Hash01(i * 5.3f) * 3f;
+            Fill(new Rect(xx, yy, sz, sz), new Color(1f, 0.5f + Hash01(i) * 0.3f, 0.15f, a));
+        }
+
+        GUI.DrawTexture(new Rect(0f, 0f, vw, 720f), vignetteTex);
+    }
+
     void DrawTitle(RoomDirector rd)
     {
-        Fill(new Rect(0f, 0f, vw, 720f), new Color(0.05f, 0.05f, 0.08f, 1f));
-        Txt(new Rect(0f, 18f, vw, 52f), "WARDEN'S KEEP", 42, Color.white, TextAnchor.MiddleCenter, true, false);
+        float t = Time.unscaledTime;
+        DrawBackdrop(t);
 
-        if (RoomDirector.State == GState.WeaponPick) { DrawWeaponPick(rd); return; }
+        Txt(new Rect(3f, 13f, vw, 64f), "WARDEN'S KEEP", 56, new Color(0f, 0f, 0f, 0.7f), TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 10f, vw, 64f), "WARDEN'S KEEP", 56, Color.Lerp(Color.white, Gold, 0.3f + 0.25f * Mathf.Sin(t * 1.5f)), TextAnchor.MiddleCenter, true, false);
+        Fill(new Rect(vw / 2f - 170f, 76f, 340f, 2f), new Color(Gold.r, Gold.g, Gold.b, 0.6f));
 
-        Txt(new Rect(0f, 70f, vw, 24f), "Step 1 of 2  -  choose a hero", 15, Dim, TextAnchor.MiddleCenter, false, false);
+        if (RoomDirector.State == GState.WeaponPick) { DrawWeaponPick(rd, t); return; }
+        DrawHeroSelect(rd, t);
+    }
+
+    void DrawHeroSelect(RoomDirector rd, float t)
+    {
+        Txt(new Rect(0f, 82f, vw, 24f), "Step 1 of 2  -  choose your hero", 16, Dim, TextAnchor.MiddleCenter, false, false);
+
+        if (rd.SelectedChar != lastSelChar) { lastSelChar = rd.SelectedChar; selChangedAt = t; }
+        lastSelWeapon = -1;                                    // so the weapon screen always starts with a little pop
 
         int nh = CombatData.Roster.Length;
-        float cw = nh > 2 ? 300f : 400f, gap = 20f;
+        float gap = 24f;
+        float cw = Mathf.Min(340f, (vw - 60f - (nh - 1) * gap) / nh);
         float x0 = vw / 2f - (nh * cw + (nh - 1) * gap) / 2f;
+        const float top = 112f, ch = 422f, stageH = 262f;
+        menuCount = nh;
+        menuRectsState = GState.Title;
+
         for (int i = 0; i < nh; i++)
         {
             CharacterDef c = CombatData.Roster[i];
-            Rect r = new Rect(x0 + i * (cw + gap), 110f, cw, 150f);
-            bool sel = (i == rd.SelectedChar);
-            Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
-            Txt(new Rect(r.x + 14f, r.y + 6f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + c.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
-            Txt(new Rect(r.x + 14f, r.y + 44f, cw - 28f, 100f), c.blurb, 13, Color.white, TextAnchor.UpperLeft, false, true);
+            Rect r = new Rect(x0 + i * (cw + gap), top, cw, ch);
+            menuRects[i] = r;
+            bool sel = (i == rd.SelectedChar), hov = (i == hoverCard);
+            Box(r, sel ? new Color(0.13f, 0.14f, 0.21f, 0.94f) : new Color(0.08f, 0.09f, 0.13f, 0.86f), sel ? Gold : hov ? new Color(0.7f, 0.72f, 0.82f) : BoxLine, sel ? 3f : hov ? 2f : 1f, 12f);
+
+            // the hero: the chosen one runs back and forth ("roaming"), the others stand and look at the chosen one
+            float cx = r.x + cw / 2f, feetY = r.y + stageH - 24f;
+            float roam = sel ? Mathf.Sin(t * 0.9f) * (cw / 2f - 105f) : 0f;
+            if (sel) Glow(cx, feetY - 90f, cw * 0.95f, 270f, new Color(c.color.r, c.color.g, c.color.b, 0.34f + 0.10f * Mathf.Sin(t * 3f)));
+            else if (hov) Glow(cx, feetY - 90f, cw * 0.8f, 230f, new Color(c.color.r, c.color.g, c.color.b, 0.16f));
+            Glow(cx + roam, feetY, 150f, 30f, new Color(0f, 0f, 0f, 0.6f));
+
+            Sprite[] frames = PixelArt.HeroFrames(c.name, sel);
+            if (frames != null)
+            {
+                Sprite sp = frames[(int)(t * (sel ? 11f : 5f) + i) % frames.Length];
+                bool faceRight = sel ? Mathf.Cos(t * 0.9f) > 0f : i < rd.SelectedChar;      // the art itself looks LEFT
+                float pop = sel ? 1f + 0.18f * Mathf.Clamp01(1f - (t - selChangedAt) / 0.3f) : 1f;
+                float w = 176f * pop, h = 220f * pop;
+                Color tint = sel ? Color.white : hov ? new Color(0.85f, 0.85f, 0.92f) : new Color(0.55f, 0.55f, 0.62f);
+                DrawSprite(new Rect(cx + roam - w / 2f, feetY - h + 6f, w, h), sp, faceRight, tint);
+            }
+            else
+            {
+                Glow(cx, feetY - 80f, 150f, 150f, c.color);                                  // no pixel art found: a glowing blob with the first letter
+                Txt(new Rect(cx - 60f, feetY - 120f, 120f, 80f), c.name.Substring(0, 1), 60, Color.white, TextAnchor.MiddleCenter, true, false);
+            }
+
+            Txt(new Rect(r.x + 10f, r.y + 6f, 60f, 22f), "[" + ChoiceKey(i) + "]", 14, sel ? Gold : Dim, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(r.x, r.y + stageH, cw, 38f), c.name, sel ? 30 : 26, sel ? c.color : Color.Lerp(c.color, Dim, 0.45f), TextAnchor.MiddleCenter, true, false);
+
+            // the three weapons of the class
+            int nw = c.weapons.Length;
+            float iw = 34f, ig = 8f, ix = cx - (nw * iw + (nw - 1) * ig) / 2f;
+            for (int w2 = 0; w2 < nw; w2++)
+                WeaponIcon(new Rect(ix + w2 * (iw + ig), r.y + stageH + 42f, iw, iw), CombatData.Weapons[c.weapons[w2]].name, sel ? Color.white : new Color(0.7f, 0.7f, 0.75f));
+
+            string blurb = c.blurb;                                                          // the icons already show the weapons, so drop that first line
+            int nl = blurb.IndexOf('\n');
+            if (blurb.StartsWith("Weapons:") && nl >= 0) blurb = blurb.Substring(nl + 1);
+            Txt(new Rect(r.x + 16f, r.y + stageH + 84f, cw - 32f, 74f), blurb, 13, sel ? Color.white : Dim, TextAnchor.UpperCenter, false, true);
         }
 
-        DrawControls(new Rect(vw / 2f - 410f, 280f, 820f, 210f));
+        // the big button (also clickable)
+        CharacterDef cur = CombatData.Roster[rd.SelectedChar];
+        string buttonText = "Choose " + cur.name + "     [" + RoomDirector.Confirm.Keys() + "]";
+        float bw = Mathf.Max(400f, TextWidth(buttonText, 24, true) + 70f);          // grows with the text (the key list can be long)
+        menuButton = new Rect(vw / 2f - bw / 2f, 546f, bw, 52f);
+        Color bc = new Color(cur.color.r * 0.45f, cur.color.g * 0.45f, cur.color.b * 0.45f, 0.95f);
+        float pulse = 0.5f + 0.5f * Mathf.Sin(t * 3f);
+        Box(menuButton, hoverButton ? new Color(cur.color.r * 0.65f, cur.color.g * 0.65f, cur.color.b * 0.65f, 1f) : bc, Color.Lerp(BoxLine, Gold, hoverButton ? 1f : pulse), 3f, 12f);
+        Txt(menuButton, buttonText, 24, Color.white, TextAnchor.MiddleCenter, true, false);
 
-        Txt(new Rect(0f, 520f, vw, 36f), "Press " + RoomDirector.Confirm.Keys() + " to choose this hero    (" + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + (nh > 2 ? " / " + RoomDirector.Choice3.Keys() : "") + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to switch)    " + RoomDirector.OpenKeybindsKey.Keys() + " = keybinds", 22, Color.white, TextAnchor.MiddleCenter, true, false);
-        Txt(new Rect(0f, 572f, vw, 24f), "Rooms stay locked until every enemy is dead. Every enemy has a strength and a weakness - read the labels!", 14, Dim, TextAnchor.MiddleCenter, false, false);
-        Txt(new Rect(0f, 598f, vw, 24f), "Clear rooms to earn an ACTION (room 1) and ELEMENTS (rooms 2 and 3). Beat the boss for a second weapon.", 14, Dim, TextAnchor.MiddleCenter, false, false);
-        Txt(new Rect(0f, 630f, vw, 24f), "Attributes:  <color=#d9f2ff>SLASH</color>   <color=#80e08c>PUNCTURE</color>   <color=#ff9a3d>FIRE</color> (burns)   <color=#8fd4ff>FROZEN</color> (slows)   <color=#d9b380>IMPACT</color> (blunt)", 14, Color.white, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(0f, 604f, vw, 22f), "Click a hero to select (click again to confirm)   |   " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " or " + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + (nh > 2 ? " / " + RoomDirector.Choice3.Keys() : "") + " to switch   |   " + RoomDirector.OpenKeybindsKey.Keys() + " = keybinds", 15, Color.white, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(0f, 630f, vw, 22f), "Rooms stay locked until every enemy is dead. Every enemy has a strength and a weakness - read the labels!", 14, Dim, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(0f, 652f, vw, 22f), "Clear rooms to earn an ACTION (room 1) and ELEMENTS (rooms 2 and 3). Beat each stage's boss for a second weapon.", 14, Dim, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(0f, 678f, vw, 22f), "Attributes:  <color=#d9f2ff>SLASH</color>   <color=#80e08c>PUNCTURE</color>   <color=#ff9a3d>FIRE</color> (burns)   <color=#8fd4ff>FROZEN</color> (slows)   <color=#d9b380>IMPACT</color> (blunt)", 14, Color.white, TextAnchor.MiddleCenter, false, false);
     }
 
-    void DrawWeaponPick(RoomDirector rd)
+    // the hero you chose, holding the weapon you are looking at (it swaps with a little pop when you change weapon)
+    void DrawWeaponStage(RoomDirector rd, CharacterDef c, float t, Rect st)
+    {
+        if (rd.SelectedWeapon != lastSelWeapon) { lastSelWeapon = rd.SelectedWeapon; weaponChangedAt = t; }
+        float since = t - weaponChangedAt;
+        float pop = Mathf.Clamp01(1f - since / 0.35f);                    // 1 right after a change, then fades to 0
+        string wname = CombatData.Weapons[c.weapons[rd.SelectedWeapon]].name;
+
+        Box(st, new Color(0.08f, 0.09f, 0.13f, 0.82f), BoxLine, 1f, 14f);
+        float cx = st.x + st.width * 0.38f, feetY = st.y + 290f;
+        float hop = -Mathf.Sin(Mathf.Clamp01(since / 0.35f) * Mathf.PI) * 14f;
+
+        Glow(cx + 30f, feetY - 100f, st.width * 0.95f, 320f, new Color(c.color.r, c.color.g, c.color.b, 0.32f + 0.08f * Mathf.Sin(t * 3f)));
+        Glow(cx, feetY, 160f, 32f, new Color(0f, 0f, 0f, 0.6f));
+
+        Sprite[] frames = PixelArt.HeroFrames(c.name, false);
+        if (frames != null)
+            DrawSprite(new Rect(cx - 88f, feetY - 220f + 6f + hop, 176f, 220f), frames[(int)(t * 5f) % frames.Length], true, Color.white);   // faces right, toward the cards
+        else
+        {
+            Glow(cx, feetY - 90f, 150f, 150f, c.color);
+            Txt(new Rect(cx - 60f, feetY - 130f, 120f, 80f), c.name.Substring(0, 1), 60, Color.white, TextAnchor.MiddleCenter, true, false);
+        }
+
+        // the weapon floats next to the hero
+        Sprite wsp = PixelDraw.Icon(wname);
+        if (wsp == null) wsp = PixelFx.WeaponIcon(wname);
+        if (wsp == null) wsp = SpriteFactory.Tile(SpriteFactory.WeaponTile(wname));
+        if (wsp != null)
+        {
+            float wx = cx + st.width * 0.30f, wy = feetY - 130f + Mathf.Sin(t * 2f) * 6f;
+            Glow(wx, wy, 190f, 190f, new Color(1f, 0.9f + 0.1f * pop, 0.7f + 0.3f * pop, 0.18f + 0.45f * pop));
+            float box = 118f * (1f + 0.3f * pop);
+            float k = Mathf.Min(box / wsp.rect.width, box / wsp.rect.height);
+            Rect wr = new Rect(wx - wsp.rect.width * k / 2f, wy - wsp.rect.height * k / 2f, wsp.rect.width * k, wsp.rect.height * k);
+            Matrix4x4 keep = GUI.matrix;
+            GUIUtility.RotateAroundPivot(Mathf.Sin(t * 1.4f) * 8f - pop * 40f, new Vector2(wx, wy));
+            DrawSprite(wr, wsp, false, Color.white);
+            GUI.matrix = keep;
+        }
+
+        Txt(new Rect(st.x, feetY + 22f, st.width, 36f), c.name, 28, c.color, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(st.x, feetY + 58f, st.width, 30f), wname, 22, Gold, TextAnchor.MiddleCenter, true, false);
+
+        int nw = c.weapons.Length;                                        // one dot per weapon, the current one filled
+        for (int i = 0; i < nw; i++)
+            Fill(new Rect(st.x + st.width / 2f - (nw * 18f) / 2f + i * 18f + 4f, feetY + 98f, 10f, 10f), i == rd.SelectedWeapon ? Gold : new Color(0.35f, 0.37f, 0.45f));
+    }
+
+    void DrawWeaponPick(RoomDirector rd, float t)
     {
         CharacterDef c = CombatData.Roster[rd.SelectedChar];
-        Txt(new Rect(0f, 70f, vw, 24f), "Step 2 of 2  -  choose " + c.name + "'s primary weapon", 15, Dim, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(0f, 82f, vw, 24f), "Step 2 of 2  -  choose " + c.name + "'s primary weapon", 16, Dim, TextAnchor.MiddleCenter, false, false);
+
+        float leftW = Mathf.Min(330f, vw * 0.28f);
+        DrawWeaponStage(rd, c, t, new Rect(40f, 112f, leftW, 422f));
+        float rx = 40f + leftW + 24f, rw = vw - rx - 40f;                  // everything else lives to the right of the hero
+        float rcx = rx + rw / 2f;
 
         int nw = c.weapons.Length;
-        float cw = nw > 2 ? 300f : 400f, gap = 20f;
-        float x0 = vw / 2f - (nw * cw + (nw - 1) * gap) / 2f;
+        float gap = 16f;
+        float cw = Mathf.Min(300f, (rw - (nw - 1) * gap) / nw);
+        float x0 = rcx - (nw * cw + (nw - 1) * gap) / 2f;
+        menuCount = Mathf.Min(nw, menuRects.Length);
+        menuRectsState = GState.WeaponPick;
         for (int i = 0; i < nw; i++)
         {
             WeaponDef w = CombatData.Weapons[c.weapons[i]];
             FunctionDef f = w.actions[0];
-            Rect r = new Rect(x0 + i * (cw + gap), 110f, cw, 190f);
-            bool sel = (i == rd.SelectedWeapon);
-            Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
+            Rect r = new Rect(x0 + i * (cw + gap), 118f, cw, 190f);
+            if (i < menuRects.Length) menuRects[i] = r;
+            bool sel = (i == rd.SelectedWeapon), hov = (i == hoverCard);
+            Box(r, sel ? new Color(0.13f, 0.14f, 0.21f, 0.94f) : new Color(0.10f, 0.11f, 0.16f, 0.88f), sel ? Gold : hov ? new Color(0.7f, 0.72f, 0.82f) : BoxLine, sel ? 3f : hov ? 2f : 1f, 10f);
             Txt(new Rect(r.x + 14f, r.y + 6f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + w.name, 24, c.color, TextAnchor.MiddleLeft, true, false);
             WeaponIcon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), w.name, Color.white);
-            Txt(new Rect(r.x + 14f, r.y + 44f, cw - 28f, 64f), w.blurb, nw > 2 ? 12 : 14, Color.white, TextAnchor.UpperLeft, false, true);
+            Txt(new Rect(r.x + 14f, r.y + 44f, cw - 28f, 64f), w.blurb, 12, Color.white, TextAnchor.UpperLeft, false, true);
             Txt(new Rect(r.x + 14f, r.y + 112f, cw - 28f, 18f), "Starts with:  <b>" + f.name + "</b>", 14, Color.white, TextAnchor.MiddleLeft, false, false);
             Txt(new Rect(r.x + 14f, r.y + 134f, cw - 28f, 18f), CombatData.StatLine(f), 13, Dim, TextAnchor.MiddleLeft, true, false);
             string attrs = "";
@@ -615,10 +827,50 @@ public class HudView : MonoBehaviour
             Txt(new Rect(r.x + 14f, r.y + 156f, cw - 28f, 18f), attrs, 13, Color.white, TextAnchor.MiddleLeft, true, false);
         }
 
-        DrawControls(new Rect(vw / 2f - 410f, 320f, 820f, 210f));
+        DrawControls(new Rect(rx, 316f, rw, 220f));
 
-        Txt(new Rect(0f, 550f, vw, 36f), "Press " + RoomDirector.Confirm.Keys() + " to start    (" + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to switch)", 22, Color.white, TextAnchor.MiddleCenter, true, false);
-        Txt(new Rect(0f, 594f, vw, 24f), RoomDirector.Back.Keys() + " = back to hero select.  The other weapon can be earned as your secondary weapon after the stage boss.", 14, Dim, TextAnchor.MiddleCenter, false, false);
+        string startText = "Start     [" + RoomDirector.Confirm.Keys() + "]";
+        float sw = Mathf.Max(400f, TextWidth(startText, 24, true) + 70f);
+        menuButton = new Rect(rcx - sw / 2f, 550f, sw, 52f);
+        float pulse = 0.5f + 0.5f * Mathf.Sin(t * 3f);
+        Box(menuButton, hoverButton ? new Color(0.30f, 0.40f, 0.22f, 1f) : new Color(0.18f, 0.28f, 0.14f, 0.95f), Color.Lerp(BoxLine, Gold, hoverButton ? 1f : pulse), 3f, 12f);
+        Txt(menuButton, startText, 24, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(rx, 610f, rw, 22f), "Click a weapon to select (click again to start)   |   " + RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to switch", 15, Color.white, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(rx, 636f, rw, 24f), "The other weapons can be earned as your secondary weapon after a stage boss.", 14, Dim, TextAnchor.MiddleCenter, false, false);
+
+        string backText = "<  Back  (" + RoomDirector.Back.Keys() + ")";
+        menuBack = new Rect(16f, 16f, Mathf.Max(170f, TextWidth(backText, 20, true) + 44f), 48f);
+        Box(menuBack, hoverBack ? new Color(0.22f, 0.24f, 0.32f) : new Color(0.10f, 0.11f, 0.16f, 0.9f), hoverBack ? Gold : BoxLine, 2f, 10f);
+        Txt(menuBack, backText, 20, Color.white, TextAnchor.MiddleCenter, true, false);
+    }
+
+    // mouse: hover + click on the hero / weapon cards and the buttons (the cards are placed by DrawTitle, one frame behind)
+    void UpdateMenuMouse()
+    {
+        hoverCard = -1; hoverButton = false; hoverBack = false;
+        RoomDirector rd = RoomDirector.Instance;
+        Mouse m = Mouse.current;
+        GState st = RoomDirector.State;
+        if (rd == null || m == null || (st != GState.Title && st != GState.WeaponPick) || menuRectsState != st) return;
+
+        Vector2 p = m.position.ReadValue();
+        Vector2 g = new Vector2(p.x / s, (Screen.height - p.y) / s);
+        for (int i = 0; i < menuCount; i++) if (menuRects[i].Contains(g)) hoverCard = i;
+        hoverButton = menuButton.Contains(g);
+        hoverBack = st == GState.WeaponPick && menuBack.Contains(g);
+        if (!m.leftButton.wasPressedThisFrame) return;
+
+        if (st == GState.Title)
+        {
+            if (hoverCard >= 0) { if (hoverCard == rd.SelectedChar) rd.ConfirmHero(); else rd.PickHero(hoverCard); }
+            else if (hoverButton) rd.ConfirmHero();
+        }
+        else
+        {
+            if (hoverBack) rd.BackToHeroSelect();
+            else if (hoverCard >= 0) { if (hoverCard == rd.SelectedWeapon) rd.ConfirmWeapon(); else rd.PickWeapon(hoverCard); }
+            else if (hoverButton) rd.ConfirmWeapon();
+        }
     }
 
     void DrawReward(RoomDirector rd)
@@ -704,4 +956,4 @@ public class HudView : MonoBehaviour
         }
         Txt(new Rect(0f, 360f, vw, 30f), "Press " + RoomDirector.Retry.Keys() + " to retry (same hero + weapon)     |     " + RoomDirector.ToTitle.Keys() + " for the title screen", 20, Color.white, TextAnchor.MiddleCenter, true, false);
     }
-}
+}

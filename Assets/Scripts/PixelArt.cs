@@ -85,6 +85,14 @@ public static class PixelArt
         return Dress(body, who, 1.0f, false);
     }
 
+    // for the menus: the idle (or run) frames of a hero, drawn facing LEFT. null = no pixel art, so the menu draws a plain circle instead
+    public static Sprite[] HeroFrames(string heroName, bool running)
+    {
+        if (!Load()) return null;
+        Actor who = heroName == "Ember" ? Actor.Rogue : heroName == "Sorcerer" ? Actor.Wizard : Actor.Knight;
+        return running ? run[(int)who] : idle[(int)who];
+    }
+
     public static bool DressFoe(SpriteRenderer body, FoeType type)
     {
         switch (type)
