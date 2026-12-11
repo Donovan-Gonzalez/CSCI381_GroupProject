@@ -41,7 +41,7 @@ public class HeroController : MonoBehaviour
     public float damageMul = 1f;      // reward buffs: 1 = normal, 1.2 = +20% damage
     public const int RingSlots = 3;                        // how many rings you can wear at once
     public readonly List<Ring> Rings = new List<Ring>();   // rings you are wearing (see Ring.cs)
-    public float regenPerSec = 0f;    // reward buffs: health regained every second
+    public float lifeSteal = 0f;          // reward buffs: share of hit damage returned as health (0.03 = 3%)
     public float moveSpeed = 7f;      // was 5.5: the bigger rooms need a faster hero
     public const float SurgeRate = 1.5f;   // attack-speed multiplier while Surge is active (was 1.7, feedback #2)
 
@@ -331,7 +331,6 @@ public class HeroController : MonoBehaviour
         cd -= dt * (SurgeLeft > 0f ? SurgeRate : 1f);
         if (invuln > 0f) invuln -= dt;
         if (flash > 0f) flash -= dt;
-        if (regenPerSec > 0f && hp > 0f) hp = Mathf.Min(maxHp, hp + regenPerSec * dt);     // regen ring
         SinceDash += dt;
         if (SurgeLeft > 0f) SurgeLeft -= dt;
         UpdateRageAura(dt);

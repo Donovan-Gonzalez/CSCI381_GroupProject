@@ -1551,6 +1551,7 @@ public class FoeController : MonoBehaviour
 
         float final = dmg * mult;
         if (hero != null) final *= hero.damageMul;      // reward damage buffs
+        if (hero != null && hero.lifeSteal > 0f) hero.hp = Mathf.Min(hero.maxHp, hero.hp + final * hero.lifeSteal);     // life steal ring: % of the damage dealt
         if (curseT > 0f) final *= 1f + (curseIce ? IceCurseBonus : CurseBonus);
         flash = 0.08f;
 

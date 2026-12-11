@@ -52,16 +52,16 @@ public class SwiftnessRing : Ring
     protected override void OnUnequip(HeroController hero) { hero.moveSpeed /= 1f + percent / 100f; }
 }
 
-public class RegenRing : Ring
+public class LifeStealRing : Ring
 {
-    readonly float perSec;
-    public RegenRing(float perSec)
+    readonly float percent;
+    public LifeStealRing(float percent)
     {
-        this.perSec = perSec;
-        title = "Ring of Renewal"; desc = "Regenerate " + perSec + " health per second.";
+        this.percent = percent;
+        title = "Ring of Life Steal"; desc = "Heal " + percent + "% of the damage you deal.";
     }
-    protected override void OnEquip(HeroController hero) { hero.regenPerSec += perSec; }
-    protected override void OnUnequip(HeroController hero) { hero.regenPerSec -= perSec; }
+    protected override void OnEquip(HeroController hero) { hero.lifeSteal += percent / 100f; }
+    protected override void OnUnequip(HeroController hero) { hero.lifeSteal -= percent / 100f; }
 }
 
 public class SharpnessRing : Ring

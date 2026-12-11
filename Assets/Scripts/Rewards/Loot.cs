@@ -9,11 +9,32 @@ public abstract class Loot : MonoBehaviour
     static readonly List<Loot> live = new List<Loot>(); // every loot in the world (so a new stage can clear them)
 
     // ---- enemy drop table: chance (0-1) and what to spawn. Add a line to add a new drop. ----
-    struct DropEntry { public float chance; public System.Action<Vector2> spawn; }
+    // one drop: a random chance per kill, optionally counted in blocks of kills with a guaranteed minimum and a cap
+    class DropEntry     // (a class, not a struct, so the counters stick)
+    {
+        public float chance;                    // random chance per kill
+        public System.Action<Vector2> spawn;
+        public int window;                      // 0 = plain chance; N = counted in blocks of N kills
+        public int min, max;                    // per block: at least min (forced near the end), at most max
+        int kills, dropped;
+
+        public bool Check()
+        {
+            bool drop = Random.value < chance;
+            if (window <= 0) return drop;
+            kills++;
+            if (dropped >= max) drop = false;                       // already hit the cap this block
+            else if (min - dropped > window - kills) drop = true;   // last chance to meet the guarantee
+            if (drop) dropped++;
+            if (kills >= window) { kills = 0; dropped = 0; }        // next block
+            return drop;
+        }
+    }
     static readonly DropEntry[] EnemyDrops =
     {
-        new DropEntry { chance = 0.15f, spawn = p => HealthOrb.Spawn(p, 10f) },
-        new DropEntry { chance = 0.05f, spawn = p => Chest.Spawn(p, Tier.Buff, Tier.Buff) },     // kill chest: buffs (rings) only
+        new DropEntry { chance = 0.10f, spawn = p => HealthOrb.Spawn(p, 10f) },                       // about 1 in 10
+        new DropEntry { chance = 0.05f, window = 20, min = 1, max = 2,
+                        spawn = p => Chest.Spawn(p, Tier.Buff, Tier.Buff) },                           // ring chest: 1-2 per 20 kills
     };
 
     // strong enemies roll these too (on top of EnemyDrops): weapon functions come from them
@@ -33,7 +54,7 @@ public abstract class Loot : MonoBehaviour
     static void Roll(DropEntry[] table, Vector2 pos)
     {
         foreach (DropEntry d in table)
-            if (Random.value < d.chance) d.spawn(pos + Random.insideUnitCircle * 0.4f);
+            if (d.Check()) d.spawn(pos + Random.insideUnitCircle * 0.4f);
     }
 
     // removes every loot in the world (new stage / new run)
