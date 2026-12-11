@@ -64,22 +64,46 @@ Art note: only Brute still uses the atlas `OrcWarrior`. The Shield Orc uses the 
 | Stage | Boss | Weakness by phase | Moves (draft) |
 |---|---|---|---|
 | 1 | The Warden | Slash → Fire → Puncture | (existing) |
-| 2 | Orc Warchief | Puncture → Frozen → Shock | charge + jump slam; calls adds in a later phase |
-| 3 | Skeleton King | Impact → Fire → Void | bone spikes from the ground + summons; enrages in the last phase |
+| 2 | Orc Warchief | Puncture → Frozen → Shock | charge (a wall stuns him), jump slam, calls Brutes — **done** |
+| 3 | Lich (replaces the Skeleton King: the Warden is already a giant skeleton) | Impact → Fire → Void | see below — **code in, needs a play test** |
 | 4+ | Warden (harder) | per phase | reuse |
 
-Still to decide (proposal with numbers before building): HP, damage, cooldowns, ranges, phase thresholds. Art: `orc-chieftain`, `skeleton-king` (16px, ArtInbox).
+**Lich numbers** (agreed): HP 580 · speed 1.6 (×1.3 in phase 3) · radius 1.25 · contact 16 · phases at 66% / 33% · weakness ×2.2.
+Keeps ~4 units from the hero. Moves (wind-up blink + 0.6 s gap like the other bosses):
+- Shadow spike lines (all phases): purple warning strip 7 × 0.8, wind-up 0.7 / 0.7 / 0.5 s, spikes 18 dmg, cooldown 4 / 3.5 / 3 s; 1 line → fan of 2 (±10°) → 3 (±20°).
+- Raise the dead (phase 2+): wind-up 1.0 s, 4 skeletons, max 6 alive, cooldown 12 s.
+- Graves (phase 3): 5 red circles (r 0.9) around the hero, spikes after 0.9–1.3 s, 18 dmg, cooldown 7 s.
+- Phase change: 12 shadow bolts (8 dmg) + dark burst.
+Art: `foe_lich.bytes` (lich-713916, Pixel Art Atlas), spikes = `icespk` tinted purple.
 
-## 7. Ember weapons × elements (NOT DECIDED)
+## 7. Ember weapons × elements (AGREED 12/9 — build in batches: Bow → Firearms → Dagger)
 
-Current actions: **Bow** Piercing Shot / Triple Shot / Arrow Rain · **Dagger** Swing / Stab / Knife Throw · **Firearms** Revolver / Explode / Bomber.
+**Rule first: Ember weapons (Bow, Dagger, Firearms) never spawn the generic poison pool or black hole** — their specials replace them. Other weapons keep the generic procs unless Daniel says otherwise.
+Numbers below are first-pass; tune in play. All items are confirmed by Daniel (12/9), including the ones that started as Claude's proposals.
 
-Options:
-- **A. One rule per element for the whole class** (cheapest): e.g. arrows/knives/bullets leave the element on hit — Fire ignites, Frozen chills → 3 hits freeze, Shock chains once, Poison stacks, Void slows + pulls a little. Arrow Rain / Bomber become elemental areas.
-- **B. One special per weapon** (medium): pick the single most iconic action per weapon (e.g. Arrow Rain, Stab, Explode) and give it 5 element versions.
-- **C. Like the knight — every action × every element** (expensive, 45 effects; not realistic before Dec 13).
+### Bow
+| Action | Fire | Ice | Shock | Poison | Void |
+|---|---|---|---|---|---|
+| Piercing Shot | burning line on the ground along the arrow's path (2 s, 6 dps) | last enemy pierced is frozen 1 s | like the sword's shock thrust but faster & longer: thin white streak (0.08 s) the arrow's full range, then lightning down the line; each pierced enemy chains once | arrow bursts into a toxic cloud at the end (r 1.4, 3 s) | pierced enemies are skewered and carried 2.5 units along the arrow, then dropped |
+| Triple Shot | each arrow ignites and pops a small blast on hit (r 0.9, 40% dmg) | an ice arrow shatters on hit into 3 shards that fly on in a small cone (40% dmg each, chill) | lightning links between the 3 arrows while they fly; an enemy touching a link takes 6 per 0.25 s | each arrow adds venom stacks (the poison beam's stacks, +2 per arrow) | like the void Arcane Barrage: arrows that hit drift to the first hit point and burst there (`darkboom`) |
+| Arrow Rain | meteor rain (`fire_meteor`) | hail (existing `Hail`) | a storm cloud over the area that keeps striking (existing `StormCloud`, 3 s) | acid rain, venom stacks | smaller, focused area: `holy_holy-pillar_shadow` pillar, high damage |
 
-Recommendation: **A, plus B for Arrow Rain only** if time allows. Decide before starting.
+### Dagger (all Claude's suggestions, accepted)
+| Action | Fire | Ice | Shock | Poison | Void |
+|---|---|---|---|---|---|
+| Swing | sword's two-tone fire slash + flames | hit on a frozen enemy = crit + shatter | every 5th swing releases a chain | each hit +1 venom stack | enemies hit are pulled in front of you |
+| Stab | ×1.5 vs burning enemies | ice-block shatter crit (sword thrust rules) | blink stab: dash behind the target, leave a lightning line | injection: +3 venom stacks | mark the enemy; at 3 marks the marked enemies are yanked together |
+| Knife Throw | knife explodes where it lands | knife breaks into 3 ice shards | ricochets between 3 enemies | leaves a toxic cloud | opens a small rift that pulls; the knife flies back to you |
+
+### Firearms
+| Action | Fire | Ice | Shock | Poison | Void |
+|---|---|---|---|---|---|
+| Revolver | shots 1–5 ignite; 6th shot explodes (small blast r 1.0) | shots 1–5 slow; 6th freezes 1 s | 6th shot = railgun: a piercing line across the room | **plague round** (option b below) | shots 1–5 normal; 6th sticks `holy_sunburst_shadow` on the enemy hit: area DoT around it (r 1.5, 3 s) |
+| Explode | becomes a landmine (`landmine-696012`): stepped on → `explosions_big-explosion_fire` + `fire_flame-pillar` | freeze grenade (area freeze 1.2 s) | the shock chant circle + stun 0.8 s | gas grenade (toxic cloud) | singularity: pulls 1.2 s, then bursts |
+| Bomber | fire bombs leave a burning line | ice carpet | one big storm cloud travels along the line, striking as it goes | drops a seed pouch (`seed-pouch-1076884`) → poison thorns (`nature_thorns_poison` + flip) that poison what they hit | a black hole opens (`shadow_dark-explosion` art, pulls); it closes early, so the airship (`airship-7978`) fails to cross, crashes and explodes |
+
+Revolver poison — **chosen: (b) Plague round** (we had no poison that spreads yet):
+- (b) **Plague round**: the 6th shot plants a plague; 2 s later (or on death) the enemy bursts into a toxic cloud and the plague jumps to the nearest enemy.
 
 ## 8. Remaining work — priority
 
@@ -90,15 +114,15 @@ Recommendation: **A, plus B for Arrow Rain only** if time allows. Decide before 
 ## 9. Assets & licenses (for README)
 
 - VFX: **PixelFX** by Patch — https://github.com/patch-gg/pixelfx — MIT (parts adapted from Hugo Duprez and Hollow Crown, both MIT; the Patch Pixel font is excluded, not used).
-- 16px characters (slime, necromancer, demon-341712, minotaur-786015, orc-chieftain, skeleton-king, …): **source + license to confirm** (Pixel Art Atlas, CC0?).
-- Atlas sprites already in the project: source + license to confirm.
+- 16px enemy sprites (slime, imp/demon, minotaur, necromancer, shield orc, orc chieftain, skeleton king): **Pixel Art Atlas** by Angais (Hugging Face, `Angais/pixel-art-atlas-1.4m`), **CC0**, found via pixfang.online. The dataset is **AI-generated** (Krea 2 Turbo + pixel-art LoRA) — say so in the README.
+- Heroes, Brute/Archer/Mage, floors, walls: **Pixel Crawler – Free Pack** by Anokolisa (already credited in README). Weapon icons / chest: **Kenney 1-Bit Pack** (CC0).
 - Sounds: planned **Kenney / Ninja Adventure** (CC0) — credit anyway.
 - Effects drawn by Claude for this project (sword wave, void rift, recolors): original.
 
 ## 10. Team & open questions
 
 Who does what:
-- **Daniel (+ Claude)**: new enemies, 2 bosses, Ember element effects, design doc.
+- **Daniel (+ Claude)**: new enemies, Orc Warchief + Lich bosses, Ember element effects, design doc.
 - **devaun**: rewards — chests, enemy drops, boss rewards, room rewards. Branch done by **Fri Dec 11**. Build on the existing stage action reward in `RoomDirector`.
 - **xRarex**: sounds (proposed: one `Sfx.cs`, clips in `Assets/Resources/Audio/`, CC0 sources noted) + README credits or the write-up — **to confirm**.
 - Hot files (coordinate before editing): `FoeController.cs`, `RoomDirector.cs`, `RunGenerator.cs`, `HeroController.cs`.

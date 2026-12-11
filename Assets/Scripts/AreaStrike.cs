@@ -19,6 +19,62 @@ public class AreaStrike : MonoBehaviour
     bool pixel;
     bool burning;       // fire ground (Homerun meteor): flames instead of arrows
 
+    // Bow x element (EmberFx.BowRain): what falls into the zone instead of arrows. Damage ticks stay the same.
+    public enum Style { Arrows, Meteors, Hail, Acid, Pillar }
+    Style style = Style.Arrows;
+    public bool noPlace;                // Ember: no generic poison pool / black hole on the ticks
+    public int venom;                   // venom stacks added to every enemy on every tick (acid rain)
+    const float MeteorGap = 0.45f, MeteorImpact = 10f / 15f, MeteorSize = 1.4f;    // the meteor clip lands on its 10th frame at 15 fps
+    const float HailGap = 0.12f, AcidGap = 0.035f;
+    const float PillarLand = 0.4f, PillarScale = 1.3f;                              // the void pillar reaches the ground 0.4 s in
+    static readonly Color AcidColor = new Color(0.6f, 1f, 0.3f);
+
+    public AreaStrike SetStyle(Style s)
+    {
+        style = s;
+        streakT = 0f;
+        if (s == Style.Pillar)
+        {
+            tickT = PillarLand;                                                            // no damage until the light comes down
+            ExtraFx.Play("voidpillar", transform.position, Vector2.one * PillarScale, 0f, 17, false, transform);
+            rim.enabled = marker.enabled = false;                                          // the pillar's own light marks the spot
+        }
+        return this;
+    }
+
+    // what falls into the zone for the element versions of Arrow Rain
+    void StyleFx(float dt)
+    {
+        if ((streakT -= dt) > 0f) return;
+        Vector2 c = transform.position;
+        switch (style)
+        {
+            case Style.Meteors:
+                {
+                    streakT = MeteorGap;
+                    if (t > duration - MeteorImpact) break;                                // it wouldn't land before the zone ends
+                    Vector2 p = c + Random.insideUnitCircle * radius * 0.75f;
+                    bool flip = Random.value < 0.5f;
+                    ExtraFx.Play("meteor", p, new Vector2(flip ? -MeteorSize : MeteorSize, MeteorSize), 0f, 17, false);
+                    KnightFx.After(MeteorImpact, () => { PixelFx.Embers(p, 5, 0.5f); RoomDirector.Shake(0.03f, 0.06f); });
+                    break;
+                }
+            case Style.Hail:
+                streakT = HailGap;
+                Hail.Spawn(c + Random.insideUnitCircle * radius * 0.85f, 0.22f, Random.Range(0.75f, 1f));
+                break;
+            case Style.Acid:
+                {
+                    streakT = AcidGap;
+                    Vector2 p = c + Random.insideUnitCircle * radius * 0.9f;
+                    PixelFx.Dot(p + Vector2.up * 1.4f, new Vector2(0f, -7f), 0f, 0.2f, AcidColor, new Color(0.45f, 0.9f, 0.2f, 0.9f), 0.16f, 0.13f);   // a falling drop
+                    if (Random.value < 0.5f)                                                                                                          // splash
+                        PixelFx.Dot(p, Random.insideUnitCircle * 0.9f, 0f, 0.3f, AcidColor, new Color(0.3f, 0.6f, 0.1f, 0f), 0.2f, 0.06f);
+                    break;
+                }
+        }
+    }
+
     // burning ground: same damage ticks, but it shows flames licking up from scorched ground instead of arrows
     public static void SpawnFire(Vector2 pos, float radius, float duration, float tick, float damage, List<Attr> attrs)
     {
@@ -87,6 +143,7 @@ public class AreaStrike : MonoBehaviour
                 PixelFx.Embers(fp, 1, 0.3f);
             }
         }
+        else if (style != Style.Arrows) StyleFx(dt);
         // falling arrow streaks the whole time
         else if ((streakT -= dt) <= 0f)
         {
@@ -113,7 +170,12 @@ public class AreaStrike : MonoBehaviour
         foreach (FoeController foe in new List<FoeController>(FoeController.All))
         {
             if (foe == null || foe.IsDead) continue;
-            if (Vector2.Distance(pos, foe.transform.position) <= radius + foe.radius) foe.Damage(damage, attrs);
+            if (Vector2.Distance(pos, foe.transform.position) > radius + foe.radius) continue;
+            bool placeWas = ElementProcs.NoPlace;
+            ElementProcs.NoPlace = placeWas || noPlace;
+            foe.Damage(damage, attrs);
+            ElementProcs.NoPlace = placeWas;
+            if (venom > 0) foe.AddBeamVenom(venom);
         }
     }
 }

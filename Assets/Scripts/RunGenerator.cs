@@ -75,13 +75,14 @@ public static class RunGenerator
     }
 
     const string WardenTip = "The Warden's weakness CHANGES each phase. Watch his glowing aura and the WEAK label, then switch element with {elementKeys}!";
+    const string LichTip = "The Lich is weak to IMPACT, then FIRE, then VOID. Step off the purple strips before the spikes rise, and out of the red circles when the graves open!";
     const string WarchiefTip = "The Orc Warchief is weak to PUNCTURE, then FROZEN, then SHOCK. Sidestep his charge - a wall stuns him. Leave the red circle before he lands!";
 
     public static readonly BossEntry[] StageBosses =
     {
         new BossEntry("BOSS  The Warden",             FoeType.Boss, WardenTip),    // stage 1
         new BossEntry("BOSS  The Orc Warchief",       FoeType.Warchief, WarchiefTip), // stage 2
-        new BossEntry("BOSS  The Warden (stage 3)",   FoeType.Boss, WardenTip),    // stage 3  (placeholder)
+        new BossEntry("BOSS  The Lich",               FoeType.Lich, LichTip),       // stage 3
         new BossEntry("BOSS  The Warden Returns",     FoeType.Boss, WardenTip),    // stage 4  (harder: see FoeController.HardWardenHp)
     };
 

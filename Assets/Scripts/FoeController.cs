@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger, Slime, SlimeMini, Imp, Necromancer, Shielder, Warchief }
+public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger, Slime, SlimeMini, Imp, Necromancer, Shielder, Warchief, Lich }
 
 // Every enemy has an obvious strength (resists an attribute) and an exploitable weakness.
 //   Brute : armored       -> resists SLASH,    weak to PUNCTURE   (slow, melee contact)
@@ -13,13 +13,15 @@ public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger, Slime, 
 //   Shielder (Shield Orc) -> blocks SLASH / PUNCTURE from the front, weak to POISON (turns slowly: get behind it; poison seeps past the shield)
 //   Boss  : weakness CHANGES each phase (Slash -> Fire -> Puncture); the aura color shows the current weakness.
 //   Warchief (Orc Warchief, stage 2 boss): Puncture -> Frozen -> Shock. Charges (a wall stuns him), jump slams, calls Brutes.
+//   Lich (stage 3 boss): Impact -> Fire -> Void. Keeps its distance; lines of shadow spikes, raises skeletons, graves erupt under you.
 public class FoeController : MonoBehaviour
 {
     public static readonly List<FoeController> All = new List<FoeController>();
     static readonly Attr[] WardenWeak = { Attr.Slash, Attr.Fire, Attr.Puncture };
     static readonly Attr[] WarchiefWeak = { Attr.Puncture, Attr.Frozen, Attr.Shock };
-    Attr[] BossWeak { get { return type == FoeType.Warchief ? WarchiefWeak : WardenWeak; } }   // weakness of each phase
-    public static bool IsBossType(FoeType t) { return t == FoeType.Boss || t == FoeType.Warchief; }
+    static readonly Attr[] LichWeak = { Attr.Impact, Attr.Fire, Attr.Void };
+    Attr[] BossWeak { get { return type == FoeType.Warchief ? WarchiefWeak : type == FoeType.Lich ? LichWeak : WardenWeak; } }   // weakness of each phase
+    public static bool IsBossType(FoeType t) { return t == FoeType.Boss || t == FoeType.Warchief || t == FoeType.Lich; }
     public bool IsBoss { get { return IsBossType(type); } }
 
     public FoeType type;
@@ -100,10 +102,21 @@ public class FoeController : MonoBehaviour
     public bool IceBlocked { get { return iceBlock; } }
 
     // the 3rd shard: the enemy is frozen solid in a block of ice
-    public void IceBlock()
+    public void IceBlock() { IceBlock(IceBlockTime); }
+
+    // a frozen enemy is cracked out of the ice (the ice Dagger Swing's crit): the freeze ends
+    public void Thaw()
+    {
+        if (!Frozen) return;
+        stunT = 0f;
+        BreakIce();
+    }
+
+    // frozen solid for `time` seconds (the ice Piercing Shot freezes for 1 s); the next hit shatters it (x3), like the sword's
+    public void IceBlock(float time)
     {
         swordIce = 0;
-        Stun(IceBlockTime, true);
+        Stun(time, true);
         if (!Frozen) return;                      // the boss resisted
         iceBlock = true;
         ExtraFx.Sheet form = ExtraFx.Get("iceform");
@@ -214,6 +227,7 @@ public class FoeController : MonoBehaviour
                 m[(int)Attr.Poison] = 2f; break;      // the front block is in Damage (it depends on where the hero is)
             case FoeType.Boss:
             case FoeType.Warchief:
+            case FoeType.Lich:
                 m[(int)Attr.Slash] = 0.5f; m[(int)Attr.Puncture] = 0.5f; m[(int)Attr.Fire] = 0.5f; m[(int)Attr.Frozen] = 0.7f; m[(int)Attr.Impact] = 0.5f;
                 m[(int)Attr.Shock] = 0.6f; m[(int)Attr.Poison] = 0.6f; m[(int)Attr.Void] = 0.6f;
                 m[(int)BossWeak[phase]] = 2.2f;
@@ -265,6 +279,8 @@ public class FoeController : MonoBehaviour
                 hp = 520f; speed = 1.9f; radius = 1.2f; baseColor = new Color(0.55f, 0.75f, 0.4f); rb.mass = 30f;
                 rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
                 break;
+            case FoeType.Lich:
+                hp = LichHp; speed = 1.6f; radius = 1.25f; baseColor = new Color(0.62f, 0.5f, 0.85f); rb.mass = 30f; break;
             default:
                 hp = 420f; speed = 1.8f; radius = 1.3f; baseColor = new Color(0.92f, 0.92f, 0.95f); rb.mass = 30f;
                 // the last stage's Warden is harder: more HP, 2 more bones per ring, rings come 0.3 s sooner
@@ -376,6 +392,7 @@ public class FoeController : MonoBehaviour
         if (brittleT > 0f) brittleT -= dt;
         UpdateIceBlock(dt);
         if (poisonT > 0f) poisonT -= dt;
+        UpdateBeamVenom(dt);
         if (critFxCd > 0f) critFxCd -= dt;
         if (shockCd > 0f) shockCd -= dt;
         if (stunImmuneT > 0f) stunImmuneT -= dt;
@@ -544,6 +561,7 @@ public class FoeController : MonoBehaviour
 
                 case FoeType.Boss:
                 case FoeType.Warchief:
+                case FoeType.Lich:
                     vel = UpdateBoss(pos, hpos, dir, dist, dt);
                     break;
             }
@@ -879,6 +897,42 @@ public class FoeController : MonoBehaviour
     }
 
     // damage over time from a pool / area (no knockback, never triggers elements again)
+    // ---- the poison Staff Beam's venom: stacks while the beam is on this enemy (max 10), poisons harder the more
+    // stacks there are, and once the beam has been off it for 2 s the stacks drain away quickly, one by one ----
+    public int BeamVenom { get { return beamVenom; } }
+    int beamVenom;
+    float beamVenomIdle, beamVenomTick, beamVenomDrain;
+    public const int BeamVenomMax = 10;
+    const float BeamVenomDpsPerStack = 0.9f, BeamVenomTickTime = 0.5f, BeamVenomGrace = 2f, BeamVenomDrainStep = 0.2f;
+
+    // n = stacks to add at once (the beam adds 1 at a time; a poison Triple Shot arrow adds 2, acid Arrow Rain 1 per tick)
+    public void AddBeamVenom(int n = 1)
+    {
+        if (dead || n <= 0) return;
+        beamVenomIdle = 0f;
+        if (beamVenom >= BeamVenomMax) return;
+        int before = beamVenom;
+        beamVenom = Mathf.Min(BeamVenomMax, beamVenom + n);
+        poisonT = Mathf.Max(poisonT, 0.6f);                             // green tint + slow while it is venomed
+        if ((before < 5 && beamVenom >= 5) || beamVenom == BeamVenomMax)
+            HudView.Float(transform.position + Vector3.up * (radius + 0.6f), "VENOM x" + beamVenom, CombatData.AttrColor(Attr.Poison));
+    }
+
+    void UpdateBeamVenom(float dt)
+    {
+        if (beamVenom <= 0) return;
+        beamVenomIdle += dt;
+        if ((beamVenomTick += dt) >= BeamVenomTickTime)
+        {
+            beamVenomTick = 0f;
+            TickDamage(BeamVenomDpsPerStack * beamVenom * BeamVenomTickTime, Attr.Poison, CombatData.AttrColor(Attr.Poison));
+            if (dead) return;
+            poisonT = Mathf.Max(poisonT, 0.6f);
+        }
+        if (beamVenomIdle < BeamVenomGrace) { beamVenomDrain = 0f; return; }
+        if ((beamVenomDrain += dt) >= BeamVenomDrainStep) { beamVenomDrain = 0f; beamVenom--; }
+    }
+
     public void TickDamage(float dmg, Attr attr, Color color)
     {
         if (dead || RoomDirector.State != GState.Playing || invuln > 0f) return;
@@ -1249,7 +1303,7 @@ public class FoeController : MonoBehaviour
     // The Warden (FoeType.Boss) and the Orc Warchief share this. Three phases at 66% / 33% HP, each with its own
     // weakness (the pulsing aura shows it). One move at a time, a 0.6 s pause after each, and every move has a
     // wind-up (the boss blinks white / red-orange) so melee players can step away in time.
-    enum BossMove { None, Ring, Charge, Slam, Cry }
+    enum BossMove { None, Ring, Charge, Slam, Cry, Spikes, Raise, Graves }
     BossMove bossMove;
     float moveT, moveTotal, gapT, ringCd, chargeCd, slamCd, cryCd;
     int ringCount;
@@ -1307,6 +1361,7 @@ public class FoeController : MonoBehaviour
     {
         if (bossMove != BossMove.None) return UpdateBossMove(pos, dir, dist, dt);
 
+        if (type == FoeType.Lich) return UpdateLich(pos, hpos, dir, dist, dt);
         bool chief = type == FoeType.Warchief;
         float walk = speed * (chief ? 1f + 0.15f * phase : 1f + 0.3f * phase);
         TryContact(pos, dist, chief ? 16f : 18f, 1f);
@@ -1404,6 +1459,23 @@ public class FoeController : MonoBehaviour
                 moveT -= dt;
                 if (moveT <= 0f) { CallAdds(); EndMove(); }
                 return Vector2.zero;
+
+            case BossMove.Spikes:
+                moveT -= dt;
+                foreach (SpriteRenderer w in spikeWarn)
+                    if (w != null) w.color = new Color(0.7f, 0.35f, 1f, 0.15f + 0.35f * p);
+                if (moveT <= 0f) { CastSpikes(); EndMove(); }
+                return Vector2.zero;
+
+            case BossMove.Raise:
+                moveT -= dt;
+                if (moveT <= 0f) { RaiseDead(); EndMove(); }
+                return Vector2.zero;
+
+            case BossMove.Graves:
+                moveT -= dt;
+                if (moveT <= 0f) EndMove();          // the graves erupt on their own (LichGrave)
+                return dir * speed * 0.3f;
         }
         return Vector2.zero;
     }
@@ -1429,6 +1501,16 @@ public class FoeController : MonoBehaviour
                 break;
             case BossMove.Cry:
                 cryCd = WcCryCd;
+                break;
+            case BossMove.Spikes:
+                ClearSpikeWarn();
+                spikeCd = LichSpikeCd[phase];
+                break;
+            case BossMove.Raise:
+                raiseCd = LichRaiseCd;
+                break;
+            case BossMove.Graves:
+                graveCd = LichGraveCd;
                 break;
         }
         bossMove = BossMove.None;
@@ -1485,6 +1567,132 @@ public class FoeController : MonoBehaviour
             FoeController f = RoomDirector.Instance.SpawnAdd(FoeType.Brute, spots[i]);
             if (f != null) adds.Add(f);
         }
+    }
+
+    // ---- Lich (stage 3) ----
+    const float LichHp = 580f;
+    const float LichKeep = 4f;                                          // likes to stay about this far from the hero
+    const float LichContactDmg = 16f;
+    static readonly float[] LichSpikeCd = { 4f, 3.5f, 3f };
+    static readonly float[] LichSpikeWindup = { 0.7f, 0.7f, 0.5f };
+    const float LichSpikeLen = 7f, LichSpikeWidth = 0.8f, LichSpikeDmg = 18f, LichSpikeFan = 20f;
+    const float LichRaiseWindup = 1.0f, LichRaiseCd = 12f;
+    const int LichRaiseCount = 4, LichMaxSkeletons = 6;
+    const float LichGraveWarn = 0.9f, LichGraveCd = 7f, LichGraveRadius = 0.9f, LichGraveDmg = 18f;
+    const int LichGraveCount = 5, LichPhaseBolts = 12;
+    public static readonly Color ShadowColor = new Color(0.72f, 0.42f, 1f);
+    float spikeCd = 2f, raiseCd = 4f, graveCd = 3f;
+    readonly List<Vector2> spikeDirs = new List<Vector2>();
+    readonly List<SpriteRenderer> spikeWarn = new List<SpriteRenderer>();
+
+    Vector2 UpdateLich(Vector2 pos, Vector2 hpos, Vector2 dir, float dist, float dt)
+    {
+        float walk = speed * (phase == 2 ? 1.3f : 1f);
+        TryContact(pos, dist, LichContactDmg, 1f);
+        if (gapT > 0f) { gapT -= dt; return Drift(dir, dist) * walk * 0.5f; }
+
+        if (phaseRingPending) { phaseRingPending = false; PhaseBolts(pos); return Vector2.zero; }
+
+        spikeCd -= dt;
+        if (phase >= 1) raiseCd -= dt;
+        if (phase >= 2) graveCd -= dt;
+
+        if (phase >= 2 && graveCd <= 0f) { StartGraves(); return Vector2.zero; }
+        if (phase >= 1 && raiseCd <= 0f && AliveAdds() < LichMaxSkeletons)
+        {
+            ExtraFx.Play("summon", pos, Vector2.one * radius * 2f, 0f, 19, false);
+            HudView.Float(transform.position + Vector3.up * (radius + 1.2f), "RISE!", ShadowColor);
+            StartMove(BossMove.Raise, LichRaiseWindup);
+            return Vector2.zero;
+        }
+        if (spikeCd <= 0f) { StartSpikes(pos, dir); return Vector2.zero; }
+        return Drift(dir, dist) * walk;
+    }
+
+    // a caster: comes closer when far, backs off when the hero gets inside its comfort distance
+    Vector2 Drift(Vector2 dir, float dist)
+    {
+        if (dist > LichKeep + 1f) return dir;
+        if (dist < LichKeep - 1f) return -dir * 0.8f;
+        return new Vector2(-dir.y, dir.x) * 0.5f;                       // circles slowly in between
+    }
+
+    // lines of shadow spikes toward the hero: 1 line, then a fan of 2, then 3. Warning strips show first.
+    void StartSpikes(Vector2 pos, Vector2 dir)
+    {
+        spikeDirs.Clear();
+        int n = phase + 1;
+        float baseAng = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+        for (int i = 0; i < n; i++)
+        {
+            float a = baseAng + (n == 1 ? 0f : n == 2 ? (i == 0 ? -LichSpikeFan * 0.5f : LichSpikeFan * 0.5f) : (i - 1) * LichSpikeFan);
+            Vector2 d = new Vector2(Mathf.Cos(a * Mathf.Deg2Rad), Mathf.Sin(a * Mathf.Deg2Rad));
+            spikeDirs.Add(d);
+            GameObject w = SpriteFactory.Make("SpikeWarn", SpriteFactory.Square, new Color(0.7f, 0.35f, 1f, 0.15f),
+                                              new Vector2(LichSpikeLen, LichSpikeWidth), 7, transform);   // on the Lich: gone with it
+            w.transform.position = pos + d * (radius + LichSpikeLen * 0.5f);
+            w.transform.rotation = Quaternion.Euler(0f, 0f, a);
+            spikeWarn.Add(w.GetComponent<SpriteRenderer>());
+        }
+        StartMove(BossMove.Spikes, LichSpikeWindup[phase]);
+    }
+
+    void ClearSpikeWarn()
+    {
+        foreach (SpriteRenderer w in spikeWarn) if (w != null) Destroy(w.gameObject);
+        spikeWarn.Clear();
+    }
+
+    void CastSpikes()
+    {
+        Vector2 pos = transform.position;
+        foreach (Vector2 d in spikeDirs)
+            LichSpikes.Run(pos + d * radius, d, LichSpikeLen, LichSpikeWidth, LichSpikeDmg, this);
+        spikeDirs.Clear();
+    }
+
+    // skeletons climb out around the Lich (max 6 alive)
+    void RaiseDead()
+    {
+        if (RoomDirector.Instance == null) return;
+        Vector2 pos = transform.position;
+        float off = Random.value * 360f;
+        for (int i = 0; i < LichRaiseCount && AliveAdds() < LichMaxSkeletons; i++)
+        {
+            float a = (off + i * 360f / LichRaiseCount) * Mathf.Deg2Rad;
+            Vector2 p = pos + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * (radius + 1f);
+            ExtraFx.Play("summon", p, Vector2.one * 0.9f, 0f, 19, false);
+            FoeController f = RoomDirector.Instance.SpawnAdd(FoeType.SkeletonSwarm, p);
+            if (f != null) adds.Add(f);
+        }
+    }
+
+    // phase 3: red circles around the hero, then shadow spikes burst out of each
+    void StartGraves()
+    {
+        if (hero != null)
+        {
+            Vector2 h = hero.transform.position;
+            LichGrave.Spawn(h, LichGraveRadius, LichGraveWarn, LichGraveDmg, this);              // one right under the hero
+            for (int i = 1; i < LichGraveCount; i++)
+                LichGrave.Spawn(h + Random.insideUnitCircle * 2.4f, LichGraveRadius, LichGraveWarn + 0.1f * i, LichGraveDmg, this);
+        }
+        HudView.Float(transform.position + Vector3.up * (radius + 1.2f), "THE GRAVES OPEN!", ShadowColor);
+        StartMove(BossMove.Graves, 0.4f);
+    }
+
+    // entering a new phase: a burst of shadow bolts all around
+    void PhaseBolts(Vector2 pos)
+    {
+        float off = Random.Range(0f, 360f);
+        for (int i = 0; i < LichPhaseBolts; i++)
+        {
+            float a = (off + i * 360f / LichPhaseBolts) * Mathf.Deg2Rad;
+            Vector2 d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+            BoltProjectile.Create(pos + d * (radius + 0.2f), d, 5f, 8f, null, 0.2f, false, ShadowColor, 0, 0f, ShotLook.Orb).SetSource(this);
+        }
+        ExtraFx.Play("darkboom", pos + Vector2.down * 0.6f, Vector2.one * 1.1f, 0f, 19, false);
+        gapT = BossGap;
     }
 
     // the Warchief's charge ends against a wall: he's stunned (always - his stun resistance doesn't count here)
@@ -1630,8 +1838,76 @@ public class FoeController : MonoBehaviour
                 // queued, not done here: this runs inside a hit, and many attacks loop over the enemy list while they hit
                 if (type == FoeType.Boss) phaseRingPending = true;             // 12 bones, after a 0.6 s wind-up
                 if (type == FoeType.Warchief && phase == 2) cryPending = true; // calls his Brutes
+                if (type == FoeType.Lich) phaseRingPending = true;             // a burst of 12 shadow bolts
             }
         }
         return false;
+    }
+}
+
+// The Lich's line of shadow spikes: they burst up one after another from the Lich outward (the ice-spike art, tinted
+// purple). Each line hurts the hero at most once.
+public class LichSpikes : MonoBehaviour
+{
+    Vector2 from, dir; float len, width, dmg, t, laid; bool hitHero;
+    FoeController owner;
+    const float Step = 0.55f, Speed = 16f;
+
+    public static void Run(Vector2 from, Vector2 dir, float len, float width, float dmg, FoeController owner)
+    {
+        LichSpikes s = new GameObject("LichSpikes").AddComponent<LichSpikes>();
+        s.from = from; s.dir = dir.normalized; s.len = len; s.width = width; s.dmg = dmg; s.owner = owner;
+    }
+
+    void Update()
+    {
+        if (RoomDirector.State != GState.Playing) return;
+        t += Time.deltaTime;
+        float reach = Mathf.Min(len, t * Speed);
+        while (laid <= reach)
+        {
+            Vector2 p = from + dir * laid;
+            SpriteRenderer sr = ExtraFx.Play("icespk", p, Vector2.one * Random.Range(0.6f, 0.75f), 0f, 14, false);
+            if (sr != null) sr.color = FoeController.ShadowColor;
+            HeroController h = RoomDirector.Instance != null ? RoomDirector.Instance.Hero : null;
+            if (!hitHero && h != null && Vector2.Distance(h.transform.position, p) < width * 0.5f + 0.35f)
+            {
+                hitHero = true;
+                h.Hit(dmg, p, owner);
+            }
+            laid += Step;
+        }
+        if (laid > len) Destroy(gameObject);
+    }
+}
+
+// One of the Lich's graves: a red circle on the floor, then shadow spikes burst out of it.
+public class LichGrave : MonoBehaviour
+{
+    float r, warn, dmg, t;
+    FoeController owner;
+    SpriteRenderer mark;
+
+    public static void Spawn(Vector2 pos, float r, float warn, float dmg, FoeController owner)
+    {
+        LichGrave g = new GameObject("LichGrave").AddComponent<LichGrave>();
+        g.transform.position = pos;
+        g.r = r; g.warn = warn; g.dmg = dmg; g.owner = owner;
+        g.mark = SpriteFactory.Make("Mark", SpriteFactory.Circle, new Color(1f, 0.25f, 0.3f, 0.25f), Vector2.one * r * 2f, 7, g.transform)
+                              .GetComponent<SpriteRenderer>();
+    }
+
+    void Update()
+    {
+        if (RoomDirector.State != GState.Playing) return;
+        t += Time.deltaTime;
+        if (mark != null) mark.color = new Color(1f, 0.25f, 0.3f, 0.2f + 0.3f * Mathf.Abs(Mathf.Sin(t * 12f)));
+        if (t < warn) return;
+        Vector2 p = transform.position;
+        SpriteRenderer sr = ExtraFx.Play("icespk", p, Vector2.one * 0.95f, 0f, 14, false);
+        if (sr != null) sr.color = FoeController.ShadowColor;
+        HeroController h = RoomDirector.Instance != null ? RoomDirector.Instance.Hero : null;
+        if (h != null && Vector2.Distance(h.transform.position, p) < r) h.Hit(dmg, p, owner);
+        Destroy(gameObject);
     }
 }
