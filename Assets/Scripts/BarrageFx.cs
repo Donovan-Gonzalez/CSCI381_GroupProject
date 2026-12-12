@@ -6,7 +6,7 @@ using UnityEngine;
 //   Fire / Ice : the orbs fly as fireballs / ice lances (HeroController)
 //   Shock      : no orbs fly - a lightning storm bursts around the hero and zaps nearby enemies (ShockStorm)
 //   Poison     : the first enemy the volley hits gets vines whipping out from under it, both ways (VineWhip)
-//   Void       : orbs that hit don't vanish - they drift together to where the first one hit and burst there (VoidGather)
+//   Void       : when the volley is done, the last orb that hit bursts where it struck (VoidGather)
 public static class BarrageFx
 {
     public static string IconFor(Attr e)
@@ -102,15 +102,15 @@ public class VineWhip : MonoBehaviour
     }
 }
 
-// Void: one per volley. Orbs that hit fly together to the first hit point; once every orb of the volley is done,
-// the gathered void bursts there (more orbs gathered = a bigger hit).
+// Void: one per volley. Orbs that hit leave a void charge behind; once every orb of the volley is done (hit or gone,
+// or 1.5s after the first hit), the last orb that hit bursts where it struck (more hits = a bigger hit).
 public class VoidGather : MonoBehaviour
 {
-    int pending, charges, moving;
+    int pending, charges;
     float perOrb, waitT, age;
     bool hasPoint, burst;
     Vector2 point;
-    const float Radius = 1.7f, FlyTime = 0.3f, MaxWait = 1.5f;
+    const float Radius = 2.2f, MaxWait = 1.5f;
 
     public static VoidGather Begin(int orbs, float perOrbDamage)
     {
@@ -119,19 +119,18 @@ public class VoidGather : MonoBehaviour
         return g;
     }
 
-    // an orb of this volley hit an enemy at p
+    // an orb of this volley hit an enemy at p (the latest hit is where the burst goes)
     public void Hit(Vector2 p)
     {
         if (burst) return;
-        if (!hasPoint) { hasPoint = true; point = p; transform.position = p; }
+        hasPoint = true;
+        point = p;
+        transform.position = p;
         charges++;
-        moving++;
-        Gatherer.Fly(p, point, FlyTime, this);
     }
 
     // an orb of this volley is gone (hit or missed)
     public void OrbDone() { pending--; }
-    public void Arrived() { moving--; }
 
     void Update()
     {
@@ -139,40 +138,14 @@ public class VoidGather : MonoBehaviour
         if (burst) return;
         age += Time.deltaTime;
         if (age > 6f) { Destroy(gameObject); return; }                 // the room changed under it, or orbs were cleared
-        if (!hasPoint) { if (pending <= 0) Destroy(gameObject); return; }
+        if (!hasPoint) { if (pending <= 0) Destroy(gameObject); return; }   // nothing hit: no burst
         waitT += Time.deltaTime;
-        if ((pending > 0 || moving > 0) && waitT < MaxWait) return;
+        if (pending > 0 && waitT < MaxWait) return;
         burst = true;
-        ExtraFx.Play("darkboom", point + Vector2.down * 0.55f, Vector2.one * (0.7f + 0.06f * charges), 0f, 21, false);
-        RoomDirector.Shake(0.06f, 0.12f);
+        ExtraFx.Play("darkboom", point + Vector2.down * 0.55f, Vector2.one * (1.1f + 0.08f * charges), 0f, 21, false);
+        RoomDirector.Shake(0.1f, 0.18f);
         foreach (FoeController f in BarrageFx.Near(point, Radius))
             f.TickDamage(perOrb * charges, Attr.Void, ElementProcs.VoidColor);
         Destroy(gameObject);
-    }
-
-    // a void orb drifting to the gathering point
-    class Gatherer : MonoBehaviour
-    {
-        Vector2 from, to; float t, total; VoidGather owner;
-        public static void Fly(Vector2 from, Vector2 to, float time, VoidGather owner)
-        {
-            SpriteRenderer sr = ExtraFx.Play("bicon_void", from, Vector2.one * 0.55f, 0f, 18, true);
-            GameObject go = sr != null ? sr.gameObject
-                                       : SpriteFactory.Make("VoidOrb", SpriteFactory.Circle, ElementProcs.VoidColor, Vector2.one * 0.3f, 18, null);
-            go.transform.position = from;
-            Gatherer g = go.AddComponent<Gatherer>();
-            g.from = from; g.to = to; g.total = time; g.owner = owner;
-        }
-        void Update()
-        {
-            if (RoomDirector.State != GState.Playing) return;
-            t += Time.deltaTime;
-            float k = Mathf.Clamp01(t / total);
-            transform.position = Vector2.Lerp(from, to, k * k);
-            transform.Rotate(0f, 0f, 540f * Time.deltaTime);
-            if (k < 1f) return;
-            if (owner != null) owner.Arrived();
-            Destroy(gameObject);
-        }
     }
 }

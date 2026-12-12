@@ -78,7 +78,7 @@ Each room gets a **point budget** that grows with depth and stage, and enemies a
 - 1-3 doors lead to **optional side rooms**. Clear one and a **chest** appears in the middle of the room.
 - The mini-map in the top-right shows where you are and which rooms are linked. Under it you can see the stage and the **seed** (the same seed gives the same run).
 
-**Testing keys** (Unity editor / development builds only): **F6** new run, **F7** replay the same run, **F8** skip to the next stage.
+**Testing / demo keys** (only in the Unity editor and development builds; they are off in a normal build): **F6** new run, **F7** replay the same run, **F8** skip to the next stage (handy for seeing the later stages and bosses), **F9** get every element, **F10** switch the current weapon to its next action.
 
 ## Running the project
 
