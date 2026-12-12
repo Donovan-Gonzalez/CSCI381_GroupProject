@@ -61,7 +61,7 @@ After the playtest we added a lot of content quickly, and we played each part ri
 
 | Feedback | What we changed | Status |
 |---|---|---|
-| Side rooms are easier than main rooms, but give rewards too | devaun changed the reward pool and drop chances. | Done (devaun) *(please check)* |
+| Side rooms are easier than main rooms, but give rewards too | Side rooms are harder now, and their drops are better (PR #15). | Done |
 | Stages feel short | *(to fill in)* | |
 | The bomb can only be used once | *(to fill in)* | |
 | Loot from the boss room is lost when the next stage starts | Fixed so it carries over. | Done (devaun) *(please check)* |

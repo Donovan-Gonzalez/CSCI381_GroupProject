@@ -56,6 +56,7 @@ Every enemy resists one attribute and is weak to another (the labels over their 
 | **Imp** - throws fireballs, blinks away when hit | Fire | Void |
 | **Necromancer** - raises skeletons; Shock breaks the spell | Void | Shock |
 | **Shield Orc** - blocks Slash / Puncture from the front, turns slowly | - | Poison |
+| **Bomb Goblin** - keeps its distance and lobs bombs at where you stand (get out of the red circle!); a Frozen hit puts out its fuse | Fire | Frozen |
 
 Every stage ends with a boss. A boss has **3 phases** and its weakness changes each phase (the color of its aura shows the current one):
 
