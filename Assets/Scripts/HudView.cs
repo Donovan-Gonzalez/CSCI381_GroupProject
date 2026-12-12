@@ -294,7 +294,16 @@ public class HudView : MonoBehaviour
 
         // ---- portrait + health ----
         Box(new Rect(16f, 538f, 92f, 104f), new Color(h.heroColor.r * 0.45f, h.heroColor.g * 0.45f, h.heroColor.b * 0.45f), h.heroColor, 2f, 8f);
-        Txt(new Rect(16f, 540f, 92f, 76f), h.heroName.Substring(0, 1), 54, h.heroColor, TextAnchor.MiddleCenter, true, false);
+        Sprite[] portrait = PixelArt.HeroFrames(h.heroName, false);
+        if (portrait != null)
+        {
+            // the hero itself (idle animation, looking toward the health bar); the big letter is only the fallback
+            Glow(62f, 580f, 96f, 96f, new Color(h.heroColor.r, h.heroColor.g, h.heroColor.b, 0.35f));
+            Glow(62f, 608f, 56f, 12f, new Color(0f, 0f, 0f, 0.55f));
+            DrawSprite(new Rect(62f - 29f, 538f, 58f, 72f), portrait[(int)(Time.time * 5f) % portrait.Length], true, Color.white);
+        }
+        else
+            Txt(new Rect(16f, 540f, 92f, 76f), h.heroName.Substring(0, 1), 54, h.heroColor, TextAnchor.MiddleCenter, true, false);
         Txt(new Rect(16f, 612f, 92f, 24f), h.heroName, 14, Color.white, TextAnchor.MiddleCenter, true, false);
 
         Box(new Rect(120f, 540f, 222f, 22f), new Color(0.2f, 0.05f, 0.05f), Color.clear, 0f, 4f);
