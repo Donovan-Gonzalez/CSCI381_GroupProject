@@ -31,7 +31,7 @@ Every weapon starts with one action and learns more by clearing rooms. Elements 
 
 ### Elements
 
-Elements are earned by clearing rooms and change what an attack does:
+Elements are earned by clearing rooms and change what an attack does. The table below is the basic effect; most weapon actions also have their **own special effect for each element** (for example, the Sword's shock Thrust becomes a lightning lance, the Bow's fire Arrow Rain becomes a meteor shower, and the Revolver's poison 6th shot plants a plague that spreads):
 
 | Element | Effect |
 |---|---|
@@ -51,10 +51,20 @@ Every enemy resists one attribute and is weak to another (the labels over their 
 | **Archer** | Puncture | Fire |
 | **Mage** | Fire | Slash |
 | **Skeleton Swarm** | Puncture | Impact |
-| **Charger** | Impact | Frozen |
-| **The Warden** (boss) | changes every phase (Slash, then Fire, then Puncture) - the color of his aura shows the current weakness | |
+| **Charger** (minotaur) | Impact | Frozen |
+| **Slime** - splits in two when it dies | Impact | Frozen |
+| **Imp** - throws fireballs, blinks away when hit | Fire | Void |
+| **Necromancer** - raises skeletons; Shock breaks the spell | Void | Shock |
+| **Shield Orc** - blocks Slash / Puncture from the front, turns slowly | - | Poison |
 
-Each stage has its own boss entry; they are all the Warden for now.
+Every stage ends with a boss. A boss has **3 phases** and its weakness changes each phase (the color of its aura shows the current one):
+
+| Stage | Boss | Weakness by phase |
+|---|---|---|
+| 1 | **The Warden** | Slash -> Fire -> Puncture |
+| 2 | **Orc Warchief** - charges, jump slams, calls Brutes | Puncture -> Frozen -> Shock |
+| 3 | **Lich** - shadow spike lines, raises skeletons, graves open under you | Impact -> Fire -> Void |
+| 4 | **The Warden** (stronger) | Slash -> Fire -> Puncture |
 
 Each room gets a **point budget** that grows with depth and stage, and enemies are picked until the budget is spent (never more than 2 ranged enemies in a room). To add a new enemy type, add it to the `FoeType` enum and add one line to the `Pool` table at the top of `RunGenerator.cs`.
 
@@ -115,13 +125,17 @@ If a file is missing, the game falls back to simple shapes instead of crashing.
 
 If you change `PixelFx.cs`, make sure `pixel_fx.bytes` is the matching version - they go together.
 
+## Playtesting
+
+What we learned from playtesting, the feedback we got and what we changed because of it: see [FEEDBACK.md](FEEDBACK.md).
+
 ## Team
 
 | Name | Part |
 |---|---|
 | Donovan Gonzalez | Seamless branching map, side rooms and chest, random dungeon generation and 4 stages, title / hero select screen, pixel art and attack effects |
 | Devaun Huff | Keybinds and keybinds menu, room rewards, healing after rooms, chest rewards |
-| Daniel Liu | Sorcerer class, Hammer / Firearms / Soul Banner weapons, elements and weapon x element effects, Ember's Roll and Rapid Fire, Sword / Axe specials, playtest fixes and pause menu |
+| Daniel Liu | Sorcerer class, Hammer / Firearms / Soul Banner weapons, elements and every weapon x element special effect (Vanguard, Ember and Sorcerer weapons), Ember's Roll and Rapid Fire, Slime / Imp / Necromancer / Shield Orc enemies, Orc Warchief and Lich bosses, stage maps and doors, playtest fixes, pause menu, design doc (`DESIGN.md`) |
 | Patricio Landeta | Skeleton Swarm and Charger enemies |
 
 *(Teammates: please fix your own row so it matches what you actually did. Add any new person as a new row.)*
@@ -130,4 +144,9 @@ If you change `PixelFx.cs`, make sure `pixel_fx.bytes` is the matching version -
 
 - **Pixel Crawler - Free Pack** by **Anokolisa** - characters, enemies, floors, walls, weapons, rocks and fire. Used under the pack's terms (free to use in projects; not for resale). https://www.patreon.com/Anokolisa
 - **1-Bit Pack** by **Kenney** (CC0, https://kenney.nl) - weapon icons, chest and a few small sprites.
-- Some effects (shock rings, rune circles, slash arcs, ghosts, soul wisps, beams, bullets, the revolver and particles) were drawn for this project in the same pixel style.
+- **PixelFX** by **Patch** (MIT License, https://github.com/patch-gg/pixelfx) - most element and attack effects: slashes, thrusts, explosions, beams, lightning, ice, poison, shadow and holy effects, tornadoes, meteors, vines and thorns. Includes effects adapted from Hugo Duprez and Hollow Crown (both MIT). Found via pixfang.online.
+- **Pixel Art Atlas** by **Angais** (CC0, Hugging Face `Angais/pixel-art-atlas-1.4m`, found via pixfang.online) - 16x16 sprites: Slime, Imp, Minotaur (Charger), Necromancer, Shield Orc, Orc Warchief, Lich, the Arcane Barrage element icons, landmine, seed pouch and airship. *This dataset is AI-generated.*
+- **Stage maps and doors** - generated for this project with **PixelLab** (https://www.pixellab.ai), an AI pixel-art tool.
+- Some effects (shock rings, rune circles, slash arcs, the sword wave, the void rift, the fire-slash recolor, ghosts, soul wisps, beams, bullets, the revolver and particles) were drawn for this project in the same pixel style, with AI assistance (Claude).
+- *(devaun: please add the source and license of the item pictures - rings, potion, bomb, chestplate, etc.)*
+- *(Sounds: to be added with the sound effects.)*

@@ -1,7 +1,7 @@
 # Warden's Keep — Design Doc (CSCI 381)
 
 Living doc. **Paste this at the start of every new AI chat**, and update it when a decision changes.
-Last updated: 2026-12-09 (evening).
+Last updated: 2026-12-12.
 
 ---
 
@@ -28,17 +28,21 @@ Last updated: 2026-12-09 (evening).
 - **Rule: a weapon's own element special REPLACES the generic procs** (no duplicate pools / black holes). Any new special must follow this.
 - **Effects pipeline**: sheets in `Assets/Resources/Pixel/Extra/fx_<name>.bytes` + `fx_<name>_meta.txt`, played with `ExtraFx.Play`. Knight specials live in `KnightFx.cs`.
 
-## 4. Status
+## 4. Status (Dec 12)
 
 | Area | Status |
 |---|---|
-| Sword / Axe × element specials | Done (PR #11 merged) |
-| Hammer / Sorcerer element effects | Done (earlier PRs) |
-| Skeleton Swarm, Charger (Patricio) | Done (PR #10 merged). Charger now uses minotaur art (`foe_minotaur.bytes`, falls back to the atlas orc) |
-| Slime, Imp, Necromancer, Shield Orc | Code + art in (`foe_<name>.bytes`; Imp = winged red demon). **Needs a Unity compile/play test** |
-| 2 bosses | Next — numbers proposal first, see §6 |
-| Ember weapon element specials | **Not decided** — see §7 |
-| Sounds, README credits, feedback write-up | Not started |
+| Sword / Axe × element specials | Done (PR #11) |
+| Hammer / Sorcerer element effects | Done; Arcane Barrage elements + wall fix, Staff Beam fire cone + poison venom stacks (PR #14) |
+| Skeleton Swarm, Charger (Patricio) | Done (PR #10). Charger uses minotaur art |
+| Slime, Imp, Necromancer, Shield Orc | Done (PR #13) |
+| Bosses: Orc Warchief (stage 2), Lich (stage 3) | Done (PR #13, #14) |
+| Ember weapon × element specials (Bow, Dagger, Firearms) | Done (PR #14) — tuning from play tests |
+| Title screen, hero select, mouse (Donovan) | Done (PR #12) |
+| Rewards: chests, drops, rings/wearables, items, health orbs (devaun) | PR #15 open — merges cleanly with main |
+| A different map + door for each of the 4 stages (Daniel) | In progress — art being reviewed |
+| Sounds (Patricio / xRarex) | Waiting on Patricio — ETA asked Dec 12 |
+| README credits, feedback write-up | Not started — see §8 |
 
 ## 5. Enemy weakness table
 
@@ -55,6 +59,7 @@ Every element should be the weakness of at least one enemy.
 | Imp | Fire | Void | fireballs, blinks when hit; Void pins it |
 | Necromancer | Void | Shock | summons skeletons; Shock breaks the spell |
 | Shield Orc | Slash/Puncture from the front (20%) | Poison | turns slowly — get behind it |
+| Bomb Goblin (stage 2+) | Fire | Frozen | keeps 5–8 away, lobs a bomb at where you stand; a Frozen hit while it holds the bomb puts the fuse out |
 | The Warden (boss) | most | changes per phase (Slash → Fire → Puncture) | — |
 
 Art note: only Brute still uses the atlas `OrcWarrior`. The Shield Orc uses the red orc picture (Daniel's choice).
@@ -105,16 +110,26 @@ Numbers below are first-pass; tune in play. All items are confirmed by Daniel (1
 Revolver poison — **chosen: (b) Plague round** (we had no poison that spreads yet):
 - (b) **Plague round**: the 6th shot plants a plague; 2 s later (or on death) the enemy bursts into a toxic cloud and the plague jumps to the nearest enemy.
 
-## 8. Remaining work — priority
+## 8. Remaining work — priority (due Tue Dec 15)
 
-1. **Must**: finish 4 enemies (art + test) · 2 bosses · README credits · feedback write-up.
-2. **Should**: Ember element specials (option A) · sounds.
-3. **Could**: more polish, balance passes.
+**Freeze**: no new features after Sun Dec 13; bug fixes, balance, sounds and docs until Dec 14.
+
+1. **Must**
+   - Merge #15 (rewards) and the map/door branch; full play test of all 4 stages after both are in.
+   - Fixes from devaun's play-test notes (Dec 11):
+     - Boss loot is lost because the boss room jumps to the next stage at once → pull drops to the hero and wait ~2–3 s, or add a portal (**devaun**).
+     - Switching weapon/element mid-attack changes the damage type → the switch applies after the attack finishes (**Daniel**).
+     - Enemies die too fast → per-stage HP multiplier, e.g. +20% per stage (**Daniel**).
+   - README credits (§9) · feedback write-up (5 pts).
+2. **Should**: sounds · an element glow on the hero/weapon when idle (devaun's note) · lifesteal tuning (devaun).
+3. **Could** (Dec 10 ideas, only if time): Necromancer summoning circle fx · goblin bomber / ice elemental enemies · elite variants.
+
+Feedback write-up material: keep a log of play-test feedback → what we changed (devaun's Dec 11 notes are the first entries).
 
 ## 9. Assets & licenses (for README)
 
 - VFX: **PixelFX** by Patch — https://github.com/patch-gg/pixelfx — MIT (parts adapted from Hugo Duprez and Hollow Crown, both MIT; the Patch Pixel font is excluded, not used).
-- 16px enemy sprites (slime, imp/demon, minotaur, necromancer, shield orc, orc chieftain, skeleton king): **Pixel Art Atlas** by Angais (Hugging Face, `Angais/pixel-art-atlas-1.4m`), **CC0**, found via pixfang.online. The dataset is **AI-generated** (Krea 2 Turbo + pixel-art LoRA) — say so in the README.
+- 16px enemy sprites (slime, imp/demon, minotaur, necromancer, shield orc, orc chieftain, skeleton king, goblin-537519, poison-bomb-945041 for the goblin's bomb): **Pixel Art Atlas** by Angais (Hugging Face, `Angais/pixel-art-atlas-1.4m`), **CC0**, found via pixfang.online. The dataset is **AI-generated** (Krea 2 Turbo + pixel-art LoRA) — say so in the README.
 - Heroes, Brute/Archer/Mage, floors, walls: **Pixel Crawler – Free Pack** by Anokolisa (already credited in README). Weapon icons / chest: **Kenney 1-Bit Pack** (CC0).
 - Sounds: planned **Kenney / Ninja Adventure** (CC0) — credit anyway.
 - Effects drawn by Claude for this project (sword wave, void rift, recolors): original.
@@ -122,12 +137,13 @@ Revolver poison — **chosen: (b) Plague round** (we had no poison that spreads 
 ## 10. Team & open questions
 
 Who does what:
-- **Daniel (+ Claude)**: new enemies, Orc Warchief + Lich bosses, Ember element effects, design doc.
-- **devaun**: rewards — chests, enemy drops, boss rewards, room rewards. Branch done by **Fri Dec 11**. Build on the existing stage action reward in `RoomDirector`.
-- **xRarex**: sounds (proposed: one `Sfx.cs`, clips in `Assets/Resources/Audio/`, CC0 sources noted) + README credits or the write-up — **to confirm**.
-- Hot files (coordinate before editing): `FoeController.cs`, `RoomDirector.cs`, `RunGenerator.cs`, `HeroController.cs`.
+- **Daniel (+ Claude)**: enemies, bosses, all weapon × element effects, stage maps/doors, design doc, devaun's combat fixes.
+- **Donovan**: title screen, dungeon/map generation, README.
+- **devaun**: rewards (PR #15) + boss-loot fix + lifesteal tuning.
+- **Patricio (xRarex)**: sounds (one `Sfx.cs`, clips in `Assets/Resources/Audio/`, CC0 sources noted).
+- Hot files (say so in Discord before editing): `FoeController.cs`, `RoomDirector.cs`, `RunGenerator.cs`, `HeroController.cs`, `HudView.cs`.
+- Keep `ProjectSettings/` and `Packages/` out of commits.
 
 Open:
-- Ember element approach (§7).
-- Boss numbers (§6).
-- Feature-freeze date (proposed Sat Dec 13) — team to agree.
+- Who writes the feedback write-up and the README credits.
+- Sources/licenses for the new stage map/door art and devaun's item pictures (`pic_*.bytes`).

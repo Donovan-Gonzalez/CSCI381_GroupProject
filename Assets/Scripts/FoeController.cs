@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger, Slime, SlimeMini, Imp, Necromancer, Shielder, Warchief, Lich }
+public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger, Slime, SlimeMini, Imp, Necromancer, Shielder, Warchief, Lich, Goblin }
 
 // Every enemy has an obvious strength (resists an attribute) and an exploitable weakness.
 //   Brute : armored       -> resists SLASH,    weak to PUNCTURE   (slow, melee contact)
@@ -11,6 +11,7 @@ public enum FoeType { Brute, Archer, Mage, Boss, SkeletonSwarm, Charger, Slime, 
 //   Imp   : fire demon    -> resists FIRE,     weak to VOID       (throws fireballs, blinks away when hit; a Void hit pins it in place)
 //   Necromancer           -> resists VOID,     weak to SHOCK      (keeps away and raises skeletons; a Shock hit breaks the spell)
 //   Shielder (Shield Orc) -> blocks SLASH / PUNCTURE from the front, weak to POISON (turns slowly: get behind it; poison seeps past the shield)
+//   Goblin (Bomb Goblin)  -> resists FIRE,     weak to FROZEN     (keeps away, lobs bombs at where you stand; a Frozen hit puts the fuse out)
 //   Boss  : weakness CHANGES each phase (Slash -> Fire -> Puncture); the aura color shows the current weakness.
 //   Warchief (Orc Warchief, stage 2 boss): Puncture -> Frozen -> Shock. Charges (a wall stuns him), jump slams, calls Brutes.
 //   Lich (stage 3 boss): Impact -> Fire -> Void. Keeps its distance; lines of shadow spikes, raises skeletons, graves erupt under you.
@@ -186,6 +187,18 @@ public class FoeController : MonoBehaviour
     const float NecroWindup = 1.0f, NecroSummonCd = 6f, NecroBoltCd = 2.5f;
     const int NecroMaxMinions = 4, NecroPerCast = 2;
     readonly List<FoeController> minions = new List<FoeController>();
+    // the blood sigil under its feet while it casts (fx_necrosigil, from the PixelFX shadow/hex-sigil sheet). It is timed
+    // so its burst lands right when the skeletons rise (1.0 s = NecroWindup), then it fades out. Missing file = the old rune circle.
+    SpriteRenderer sigil;
+    const float SigilFeet = 0.3f;
+
+    // ---------------- Bomb Goblin ----------------
+    // keeps 5-8 away, holds a lit bomb over its head for GoblinWindup, then lobs it at where the hero stands.
+    // The red circle shows from the throw; the bomb lands after GoblinBombFlight and goes off GoblinBombFuse later
+    // (1.5 s to step out). A FROZEN hit while it holds the bomb puts the fuse out.
+    const float GoblinWindup = 0.6f, GoblinThrowCd = 3f, GoblinRange = 10f, GoblinNear = 5f, GoblinFar = 8f;
+    const float GoblinBombFlight = 0.8f, GoblinBombFuse = 0.7f, GoblinBombRadius = 1.3f, GoblinBombDmg = 14f;
+    SpriteRenderer heldBomb;
 
     // ---------------- Shield Orc ----------------
     const float ShieldTurn = 100f;      // degrees per second: it can't keep up with a dash around it
@@ -225,6 +238,8 @@ public class FoeController : MonoBehaviour
                 m[(int)Attr.Void] = 0.4f; m[(int)Attr.Shock] = 2f; break;
             case FoeType.Shielder:
                 m[(int)Attr.Poison] = 2f; break;      // the front block is in Damage (it depends on where the hero is)
+            case FoeType.Goblin:
+                m[(int)Attr.Fire] = 0.4f; m[(int)Attr.Frozen] = 2f; break;
             case FoeType.Boss:
             case FoeType.Warchief:
             case FoeType.Lich:
@@ -275,6 +290,8 @@ public class FoeController : MonoBehaviour
                 hp = 40f; speed = 1.3f; radius = 0.42f; baseColor = new Color(0.3f, 0.75f, 0.65f); rb.mass = 1f; break;
             case FoeType.Shielder:
                 hp = 55f; speed = 1.7f; radius = 0.55f; baseColor = new Color(0.85f, 0.35f, 0.3f); rb.mass = 5f; break;
+            case FoeType.Goblin:
+                hp = 28f; speed = 2.6f; radius = 0.36f; baseColor = new Color(0.5f, 0.8f, 0.35f); rb.mass = 0.8f; break;
             case FoeType.Warchief:
                 hp = 520f; speed = 1.9f; radius = 1.2f; baseColor = new Color(0.55f, 0.75f, 0.4f); rb.mass = 30f;
                 rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
@@ -326,10 +343,20 @@ public class FoeController : MonoBehaviour
             if (PixelFx.Dress(castRing, Fx.RuneCircle, radius * 3f, 0)) castRingK = 1f / 3f;      // the rune circle picture is 3 units across
             castRing.enabled = false;
         }
+        else if (t == FoeType.Goblin)
+        {
+            // the lit bomb it holds over its head while winding up a throw (the same picture it then throws)
+            Sprite b = ExtraFoes.Get("goblinbomb");
+            heldBomb = SpriteFactory.Make("HeldBomb", b != null ? b : SpriteFactory.Bomb, Color.white, Vector2.one * (b != null ? 0.55f : 0.5f), 12, transform)
+                                    .GetComponent<SpriteRenderer>();
+            heldBomb.transform.localPosition = new Vector3(0f, radius + 0.55f, 0f);
+            heldBomb.enabled = false;
+        }
 
         // new enemies: start timers off so a group doesn't act in step
         hopT = -Random.Range(0f, HopRest);
         if (t == FoeType.Necromancer) shootT = Random.Range(1.5f, 3f);       // first summon comes quickly
+        if (t == FoeType.Goblin) shootT = Random.Range(1.5f, 2.5f);          // first bomb: give the player a moment to spot it
         if (t == FoeType.Shielder)
         {
             if (target != null)
@@ -467,6 +494,10 @@ public class FoeController : MonoBehaviour
 
                 case FoeType.Necromancer:
                     vel = UpdateNecro(pos, dir, dist, dt);
+                    break;
+
+                case FoeType.Goblin:
+                    vel = UpdateGoblin(pos, hpos, dir, dist, dt);
                     break;
 
                 case FoeType.Shielder:
@@ -759,7 +790,8 @@ public class FoeController : MonoBehaviour
             {
                 windingUp = true;
                 windupT = NecroWindup;
-                castRing.enabled = true;
+                sigil = ExtraFx.Play("necrosigil", pos + Vector2.down * SigilFeet, Vector2.one, 0f, 8, false, transform);
+                castRing.enabled = sigil == null;
             }
             else
             {
@@ -781,6 +813,46 @@ public class FoeController : MonoBehaviour
             FoeController f = RoomDirector.Instance.SpawnAdd(FoeType.SkeletonSwarm, at);
             if (f != null) minions.Add(f);
         }
+    }
+
+    // ---------------- Bomb Goblin: circles at 5-8, holds a bomb up (blinking), lobs it at where the hero stands ----------------
+    Vector2 UpdateGoblin(Vector2 pos, Vector2 hpos, Vector2 dir, float dist, float dt)
+    {
+        Vector2 side = new Vector2(-dir.y, dir.x) * strafeDir;
+        if (NearWall(pos, 0.9f) && Vector2.Dot(side, OutOfWall(pos)) < 0f) strafeDir = -strafeDir;
+        side = new Vector2(-dir.y, dir.x) * strafeDir;
+
+        if (windingUp)
+        {
+            windupT -= dt;
+            flash = 0.05f;
+            if (heldBomb != null)
+            {
+                heldBomb.enabled = Mathf.Repeat(windupT * 8f, 1f) < 0.7f;        // the lit bomb blinks in its hands
+                if (Random.value < 0.5f)
+                    PixelFx.Dot(heldBomb.transform.position + Vector3.up * 0.25f, Random.insideUnitCircle * 0.3f, 0.4f, 0.25f,
+                                new Color(1f, 0.85f, 0.35f), new Color(1f, 0.3f, 0.1f, 0f), 0.08f, 0.02f);
+            }
+            if (windupT <= 0f)
+            {
+                windingUp = false;
+                if (heldBomb != null) heldBomb.enabled = false;
+                Vector2 from = pos + Vector2.up * (radius + 0.55f);
+                GoblinBomb.Spawn(from, hpos, GoblinBombFlight, GoblinBombFuse, GoblinBombRadius, GoblinBombDmg, this);
+                shootT = GoblinThrowCd;
+                if (Random.value < 0.4f) strafeDir = -strafeDir;
+            }
+            return Vector2.zero;                                   // stands still to throw
+        }
+
+        Vector2 v;
+        if (dist < GoblinNear) v = (side * 0.7f - dir * 0.7f).normalized * speed;          // too close: back off while circling
+        else if (dist > GoblinFar) v = (dir * 0.8f + side * 0.4f).normalized * speed;    // too far: close in while circling
+        else v = side * speed * 0.6f;
+
+        shootT -= dt;
+        if (shootT <= 0f && dist < GoblinRange) { windingUp = true; windupT = GoblinWindup; }
+        return v;
     }
 
     // ---------------- Shield Orc ----------------
@@ -1088,6 +1160,8 @@ public class FoeController : MonoBehaviour
         chargeT = 0f;
         if (aimLine != null) aimLine.enabled = false;
         if (castRing != null) castRing.enabled = false;
+        if (heldBomb != null) heldBomb.enabled = false;
+        if (sigil != null) Destroy(sigil.gameObject);           // the Necromancer's half-drawn sigil vanishes
         shootT = Mathf.Max(shootT, 0.8f);
     }
 
@@ -1787,8 +1861,17 @@ public class FoeController : MonoBehaviour
         {
             windingUp = false;
             castRing.enabled = false;
+            if (sigil != null) Destroy(sigil.gameObject);
             shootT = 2f;
             HudView.Float(above + Vector3.up * 0.4f, "INTERRUPTED!", ElementProcs.ShockColor);
+        }
+        // a Frozen hit puts the Bomb Goblin's fuse out: the bomb it holds up is wasted
+        if (type == FoeType.Goblin && windingUp && attrs.Contains(Attr.Frozen))
+        {
+            windingUp = false;
+            if (heldBomb != null) heldBomb.enabled = false;
+            shootT = GoblinThrowCd;
+            HudView.Float(above + Vector3.up * 0.4f, "FIZZLED!", CombatData.AttrColor(Attr.Frozen));
         }
 
         // element special effects
