@@ -128,7 +128,9 @@ public class RoomDirector : MonoBehaviour
         public Vector2 position;          // centre of the doorway
         public Vector2 outward;           // direction pointing out of the room
         public BoxCollider2D blocker;     // solid while the door is locked
-        public SpriteRenderer look;       // red when locked, green when open
+        public SpriteRenderer look;       // red when locked, green when open (only when the stage has no door picture)
+        public SpriteRenderer art;        // the stage's door picture (PixelArt.DoorSprite), or null
+        public Sprite closedArt, openArt;
     }
 
     // everything the game remembers about one room while you play
@@ -166,6 +168,7 @@ public class RoomDirector : MonoBehaviour
     void GenerateAndBuild()
     {
         Rooms = RunGenerator.Generate(Seed + (Stage - 1) * 7919, Stage);
+        PixelArt.SetStage(Stage);             // each stage has its own floor / wall tiles
         BuildRoom();
     }
 
@@ -356,7 +359,7 @@ public class RoomDirector : MonoBehaviour
             || (Rooms[b].links != null && System.Array.IndexOf(Rooms[b].links, a) >= 0);
     }
 
-    // door blocker: red + solid while locked, green + passable when open. Rooms start unlocked.
+    // door blocker: solid while locked, passable when open (closed / open door picture, or red / green without one). Rooms start unlocked.
     void AddDoor(Transform root, int room, int leadsTo, Vector2 pos, Vector2 outward, float w, float h)
     {
         GameObject go = Wall(root, pos.x, pos.y, w, h, DoorLockedColor, false);
@@ -366,14 +369,37 @@ public class RoomDirector : MonoBehaviour
             position = pos,
             outward = outward,
             blocker = go.GetComponent<BoxCollider2D>(),
-            look = go.GetComponent<SpriteRenderer>()
+            look = go.GetComponent<SpriteRenderer>(),
+            closedArt = PixelArt.DoorSprite(false),
+            openArt = PixelArt.DoorSprite(true)
         };
+
+        // the stage's door picture (closed / open) instead of the red / green block. The picture is drawn for a north wall,
+        // so it is turned until its top faces `outward`, and squeezed a little to fit the doorway (42 px = 2.625 units).
+        if (door.closedArt != null && door.openArt != null)
+        {
+            float picW = door.closedArt.bounds.size.x;
+            GameObject art = SpriteFactory.Make("DoorArt", door.closedArt, Color.white, new Vector2(DoorGap / picW, 1f), 6, root);
+            art.transform.position = new Vector3(pos.x, pos.y, 0f);
+            art.transform.rotation = Quaternion.Euler(0f, 0f, Mathf.Atan2(outward.y, outward.x) * Mathf.Rad2Deg - 90f);
+            door.art = art.GetComponent<SpriteRenderer>();
+            door.look.enabled = false;
+        }
         UnlockDoor(door);
         runtime[room].doors.Add(door);
     }
 
-    static void LockDoor(DoorRuntime d) { d.blocker.enabled = true; d.look.color = DoorLockedColor; }
-    static void UnlockDoor(DoorRuntime d) { d.blocker.enabled = false; d.look.color = DoorOpenColor; }
+    static void LockDoor(DoorRuntime d)
+    {
+        d.blocker.enabled = true;
+        if (d.art != null) d.art.sprite = d.closedArt; else d.look.color = DoorLockedColor;
+    }
+
+    static void UnlockDoor(DoorRuntime d)
+    {
+        d.blocker.enabled = false;
+        if (d.art != null) d.art.sprite = d.openArt; else d.look.color = DoorOpenColor;
+    }
 
     // a short walkable hall between two neighbouring rooms
     void BuildCorridor(Transform root, int a, int b, Color wall)

@@ -74,8 +74,91 @@ public static class PixelArt
     }
 
     // ---------------------------------------------------------------- tiles (null = no pixel art, use the old look)
-    public static Sprite FloorTile(int seed) { return Load() ? floor[Mathf.Abs(seed) % FloorTiles] : null; }
-    public static Sprite WallTile(int seed) { return Load() ? wall[Mathf.Abs(seed) % WallTiles] : null; }
+    // Stage 1 uses the atlas tiles (stone dungeon). Stages 2-4 have their own tile row in
+    // Assets/Resources/Pixel/Extra/tiles_stage<N>.bytes, same layout as the atlas row (20px cells, 4 floor tiles then 2 wall tiles):
+    //   2 = orc camp (dirt + wooden palisade), 3 = tomb (purple slabs + bone bricks), 4 = throne hall (red marble + gold-trimmed wall).
+    // If a stage's file is missing, that stage just uses the stage 1 tiles.
+    const string StageTilesName = "Pixel/Extra/tiles_stage";
+    static int tileStage = 1;
+    static readonly System.Collections.Generic.Dictionary<int, Sprite[]> stageTiles = new System.Collections.Generic.Dictionary<int, Sprite[]>();
+
+    // RoomDirector calls this before it builds a stage's dungeon
+    public static void SetStage(int stage) { tileStage = stage; }
+
+    public static Sprite FloorTile(int seed)
+    {
+        if (!Load()) return null;
+        Sprite[] s = StageTiles(tileStage);
+        return s != null ? s[Mathf.Abs(seed) % FloorTiles] : floor[Mathf.Abs(seed) % FloorTiles];
+    }
+
+    public static Sprite WallTile(int seed)
+    {
+        if (!Load()) return null;
+        Sprite[] s = StageTiles(tileStage);
+        return s != null ? s[FloorTiles + Mathf.Abs(seed) % WallTiles] : wall[Mathf.Abs(seed) % WallTiles];
+    }
+
+    // the 6 tiles (4 floor + 2 wall) of a stage, or null = use the atlas tiles. Loaded once per stage.
+    static Sprite[] StageTiles(int stage)
+    {
+        if (stage <= 1) return null;
+        if (stageTiles.TryGetValue(stage, out Sprite[] cached)) return cached;
+
+        Sprite[] sprites = null;
+        TextAsset data = Resources.Load<TextAsset>(StageTilesName + stage);
+        if (data != null)
+        {
+            Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+            if (tex.LoadImage(data.bytes))
+            {
+                tex.filterMode = FilterMode.Point;
+                tex.wrapMode = TextureWrapMode.Clamp;
+                sprites = new Sprite[FloorTiles + WallTiles];
+                for (int i = 0; i < sprites.Length; i++)
+                {
+                    Rect r = new Rect(i * TileCell + Pad, tex.height - (Pad + TileSize), TileSize, TileSize);
+                    sprites[i] = Sprite.Create(tex, r, new Vector2(0.5f, 0.5f), TileSize, 0, SpriteMeshType.FullRect);
+                }
+            }
+        }
+        stageTiles[stage] = sprites;      // a missing file is remembered too, so it is only looked up once
+        return sprites;
+    }
+
+    // ---------------------------------------------------------------- doors
+    // Assets/Resources/Pixel/Extra/door_stage<N>.bytes: 42x32, the CLOSED door on top, the OPEN door under it (16 px each).
+    // Drawn for a north wall: the top row faces out of the room (RoomDirector turns it for the other walls).
+    // The open door is see-through in the middle. null = no picture for this stage, use the old red / green block.
+    const string DoorName = "Pixel/Extra/door_stage";
+    const int DoorW = 42, DoorH = 16;
+    static readonly System.Collections.Generic.Dictionary<int, Sprite[]> stageDoors = new System.Collections.Generic.Dictionary<int, Sprite[]>();
+
+    public static Sprite DoorSprite(bool open)
+    {
+        if (!stageDoors.TryGetValue(tileStage, out Sprite[] pair))
+        {
+            pair = null;
+            TextAsset data = Resources.Load<TextAsset>(DoorName + tileStage);
+            if (data != null)
+            {
+                Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                if (tex.LoadImage(data.bytes) && tex.width >= DoorW && tex.height >= DoorH * 2)
+                {
+                    tex.filterMode = FilterMode.Point;
+                    tex.wrapMode = TextureWrapMode.Clamp;
+                    pair = new Sprite[2];
+                    for (int i = 0; i < 2; i++)     // 0 = closed (top half of the picture), 1 = open
+                    {
+                        Rect r = new Rect(0, tex.height - DoorH * (i + 1), DoorW, DoorH);
+                        pair[i] = Sprite.Create(tex, r, new Vector2(0.5f, 0.5f), TileSize, 0, SpriteMeshType.FullRect);
+                    }
+                }
+            }
+            stageDoors[tileStage] = pair;
+        }
+        return pair != null ? pair[open ? 1 : 0] : null;
+    }
 
     // ---------------------------------------------------------------- characters
     // Each returns false (and changes nothing) if the atlas isn't there.
@@ -108,7 +191,8 @@ public static class PixelArt
             case FoeType.Necromancer:
             case FoeType.Shielder:
             case FoeType.Warchief:
-            case FoeType.Lich: return false;      // one-picture enemies (ExtraFoes.cs); no picture = circle placeholder
+            case FoeType.Lich:
+            case FoeType.Goblin: return false;      // one-picture enemies (ExtraFoes.cs); no picture = circle placeholder
             default: return Dress(body, Actor.SkeletonWarrior, 2.6f, true);      // The Warden
         }
     }

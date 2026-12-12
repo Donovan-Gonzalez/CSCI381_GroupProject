@@ -47,6 +47,7 @@ public static class RunGenerator
         new EnemyEntry(FoeType.Imp,      3,   true,   2, "IMPS throw fireballs and blink away when hit. A VOID hit pins them in place. They resist FIRE."),
         new EnemyEntry(FoeType.Shielder, 4,   false,  1, "SHIELD ORCS block SLASH and PUNCTURE from the front. Get behind them, stun them, or use POISON - it seeps past the shield.", 2),
         new EnemyEntry(FoeType.Necromancer, 5, true,  2, "NECROMANCERS raise skeletons. A SHOCK hit breaks the spell. They resist VOID.", 2),
+        new EnemyEntry(FoeType.Goblin,   3,   true,   1, "BOMB GOBLINS lob bombs at where you stand - get out of the red circle before it blows! A FROZEN hit puts out the fuse. They resist FIRE.", 2),
     };
 
     // ================================================================ TUNING

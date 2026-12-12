@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// One-picture enemies: Slime, Imp, Necromancer, Shield Orc, the Charger (minotaur), the Orc Warchief and the Lich bosses.
+// One-picture enemies: Slime, Imp, Necromancer, Shield Orc, Bomb Goblin, the Charger (minotaur), the Orc Warchief and the Lich bosses.
 //
 // Each one is a single 16x16 PNG in Assets/Resources/Pixel/Extra/foe_<name>.bytes (renamed to .bytes like the other
 // pixel art, so Unity needs no import settings). There are no animation frames, so ExtraFoeAnimator moves the
@@ -42,6 +42,7 @@ public static class ExtraFoes
             case FoeType.Charger:     return Dress(body, "minotaur", 1.5f, true, ExtraFoeAnimator.Style.Walk); // no picture -> falls back to the atlas orc (PixelArt)
             case FoeType.Warchief:    return Dress(body, "chieftain", 2.6f, true, ExtraFoeAnimator.Style.Walk);
             case FoeType.Lich:        return Dress(body, "lich", 2.6f, false, ExtraFoeAnimator.Style.Hover);
+            case FoeType.Goblin:      return Dress(body, "goblin", 1.0f, true, ExtraFoeAnimator.Style.Walk);   // its bomb: foe_goblinbomb (FoeController / GoblinBomb)
         }
         return false;
     }
