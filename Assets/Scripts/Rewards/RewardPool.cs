@@ -61,7 +61,34 @@ public static class RewardPool
         if (tiers.Count == 0) return null;
 
         Tier tier = Pick(tiers, t => TierWeight[t]);
-        return Pick(Options(tier, hero), r => r.weight);
+        List<Reward> opts = Options(tier, hero);
+        if (tier == Tier.Function) opts = LeastOffered(opts, hero);
+        Reward pick = Pick(opts, r => r.weight);
+        if (pick is FunctionReward fr)      // count it, so the next function goes to another weapon
+        {
+            int n;
+            hero.FunctionOffers.TryGetValue(fr.WeaponId, out n);
+            hero.FunctionOffers[fr.WeaponId] = n + 1;
+        }
+        return pick;
+    }
+
+    // function chests cycle through your weapons: keep only the functions for the weapon offered the fewest so far
+    static List<Reward> LeastOffered(List<Reward> opts, HeroController hero)
+    {
+        int best = int.MaxValue;
+        foreach (Reward r in opts)
+        {
+            int n;
+            hero.FunctionOffers.TryGetValue(((FunctionReward)r).WeaponId, out n);
+            best = Mathf.Min(best, n);
+        }
+        return opts.FindAll(r =>
+        {
+            int n;
+            hero.FunctionOffers.TryGetValue(((FunctionReward)r).WeaponId, out n);
+            return n == best;
+        });
     }
 
     // every reward in this tier the hero can still get

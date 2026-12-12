@@ -45,6 +45,7 @@ public class RoomDirector : MonoBehaviour
         public int gx, gy;        // cell on the dungeon map (x = right, y = up)
         public int[] links;       // rooms this one has a door to (list each pair once, either side)
         public bool side;         // optional room: a CHEST appears when it is cleared (instead of the normal room reward)
+        public bool guaranteedBalance;   // one strong enemy in this room always drops a balance chest (stage 1's first side room)
     }
 
     // one choice on the reward screen
@@ -629,6 +630,7 @@ public class RoomDirector : MonoBehaviour
         rewardPending = false;
         SlotPick = false;
         Pending = null;
+        rewardQueue.Clear();
         foreach (FoeController f in FindObjectsByType<FoeController>()) Destroy(f.gameObject);
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
@@ -753,6 +755,13 @@ public class RoomDirector : MonoBehaviour
                 Vector2 offset = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * swarmRadius;
                 SpawnFoe(type, center + offset);
             }
+        }
+
+        if (def.guaranteedBalance)      // mark one strong enemy: it always drops a balance chest
+        {
+            foreach (FoeController f in FindObjectsByType<FoeController>())
+                if (System.Array.IndexOf(RunGenerator.StrongFoes, f.type) >= 0) { f.dropsBalance = true; break; }
+            def.guaranteedBalance = false;      // only once, even if the room is entered again
         }
     }
 
@@ -973,7 +982,7 @@ public class RoomDirector : MonoBehaviour
         {
             SetDoor(true);                               // room cleared -> unlock the door
             HudView.Float(Hero.transform.position + Vector3.up * 1.6f, "DOOR UNLOCKED", new Color(0.5f, 1f, 0.6f));
-            if (Rooms[RoomIndex].side) Chest.Spawn(foe.transform.position, Tier.Balance, Tier.Element, true);     // side room: a balance or element chest, every item equally likely
+            if (Rooms[RoomIndex].side) Chest.Spawn(foe.transform.position, Tier.Element, Tier.Element, false, Tier.Balance);     // side room: an element chest; a balance item once you have every element
         }
     }
 
@@ -983,6 +992,26 @@ public class RoomDirector : MonoBehaviour
     {
         SetState(afterReward);
         if (advanceAfterReward) { advanceAfterReward = false; NextStage(); }
+        ShowNextQueued();
+    }
+
+    // more rewards waiting to be shown one after another (a merged chest). Each one is rolled when its turn
+    // comes, so it never repeats something you got a moment ago.
+    readonly Queue<System.Func<Reward>> rewardQueue = new Queue<System.Func<Reward>>();
+
+    public void QueueReward(System.Func<Reward> roll)
+    {
+        rewardQueue.Enqueue(roll);
+        ShowNextQueued();
+    }
+
+    void ShowNextQueued()
+    {
+        while (rewardQueue.Count > 0 && State == GState.Playing)
+        {
+            Reward r = rewardQueue.Dequeue()();
+            if (r != null) ShowReward(r);      // (Heal is given quietly, so the loop goes on to the next one)
+        }
     }
 
     void OfferReward(string title, string sub, List<RewardOption> options, GState after)
@@ -1000,26 +1029,36 @@ public class RoomDirector : MonoBehaviour
     // one reward (chest / boss): Heal is given quietly; anything else opens the reward screen to tell the player.
     // Rewards with AskFirst (weapon functions) show Apply / Skip; the rest are given right away and show OK.
     // alwaysScreen = true (boss): even a reward with no choice stops on an OK screen, so the player isn't thrown into the next stage
+    const float RefuseHeal = 20f;      // health for refusing a balance item or skipping a function
+
     public void ShowReward(Reward r, GState after = GState.Playing, bool alwaysScreen = false)
     {
         if (r.tier == Tier.Heal) { r.Give(Hero); return; }
         List<RewardOption> opts = new List<RewardOption>();
+        string sub = r.tier + " reward";
         if (r is Wearable w && (w.SlotsFull(Hero) || w is BalanceItem))     // balance items always ask; rings only when full (then pick one to take off)
         {
+            string kind = w is Ring ? "Rings" : "Balance slots", one = w is Ring ? "a ring" : "an item";
+            sub = w.SlotsFull(Hero) ? kind + " full  -  Accept, then choose " + one + " to replace.  Refuse leaves it."
+                                    : "Balance item  -  Accept to wear it (it has a drawback).  Refuse leaves it.";
             opts.Add(new RewardOption { title = "Accept", desc = r.desc, apply = () => AcceptWear(w), icon = r.icon });
-            opts.Add(new RewardOption { title = "Refuse", desc = "Leave it.", apply = null, icon = r.icon });
+            bool healOnRefuse = w is BalanceItem;      // refusing a balance item gives a little health back
+            opts.Add(new RewardOption { title = "Refuse", desc = healOnRefuse ? "Leave it.  +" + RefuseHeal + " health." : "Leave it.",
+                                        apply = healOnRefuse ? (System.Action)(() => Hero.Heal(RefuseHeal)) : null, icon = r.icon });
         }
         else if (r.AskFirst && !(r is Wearable))     // (a ring / balance item with a free slot is just put on, below)
         {
             opts.Add(new RewardOption { title = "Apply", desc = r.desc, apply = () => r.Give(Hero), icon = r.icon });
-            opts.Add(new RewardOption { title = "Skip", desc = "Keep what you have.", apply = null, icon = r.icon });
+            bool healOnSkip = r is FunctionReward;     // skipping a function gives a little health back
+            opts.Add(new RewardOption { title = "Skip", desc = healOnSkip ? "Keep what you have.  +" + RefuseHeal + " health." : "Keep what you have.",
+                                        apply = healOnSkip ? (System.Action)(() => Hero.Heal(RefuseHeal)) : null, icon = r.icon });
         }
         else
         {
             r.Give(Hero);
             opts.Add(new RewardOption { title = "OK", desc = r.desc, apply = null, icon = r.icon });
         }
-        OfferReward("REWARD  -  " + r.title.ToUpper(), r.tier + " reward", opts, after);
+        OfferReward("REWARD  -  " + r.title.ToUpper(), sub, opts, after);
     }
 
     // ---- rings / balance items: picking a slot ----

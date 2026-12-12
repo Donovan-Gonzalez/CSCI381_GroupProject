@@ -5,6 +5,7 @@
 public class FunctionReward : Reward
 {
     readonly int weaponId, action;
+    public int WeaponId { get { return weaponId; } }
 
     public FunctionReward(int weaponId, int action)
     {

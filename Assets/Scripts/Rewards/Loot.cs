@@ -45,13 +45,25 @@ public abstract class Loot : MonoBehaviour
         new DropEntry { chance = 0.25f, max = 2, spawn = p => Chest.Spawn(p, Tier.Function, Tier.Function) },   // function chest: 1-2 per 4 strong kills
     };
 
+    // strong enemies killed in a side room roll these INSTEAD of StrongDrops (own counters, side-room kills only)
+    static readonly DropEntry[] SideStrongDrops =
+    {
+        new DropEntry { chance = 1f / 4f, max = 1, spawn = p => Chest.Spawn(p, Tier.Balance, Tier.Balance) },     // balance chest: 1 in every 4
+        new DropEntry { chance = 1f / 3f, max = 1, spawn = p => Chest.Spawn(p, Tier.Function, Tier.Function) },   // function chest: 1 in every 3
+    };
+
+    const float SideRoomLuck = 1.25f;     // enemy drops (potions, ring chests) are this much likelier in side rooms
+
     // an enemy of this type died at pos: check every entry on its own (one enemy can drop more than one thing)
     public static void Drop(Vector2 pos, FoeType type)
     {
         HeroController hero = RoomDirector.Instance != null ? RoomDirector.Instance.Hero : null;
         float luck = 1f + (hero != null ? hero.dropBonus : 0f);
-        Roll(EnemyDrops, pos, luck);
-        if (System.Array.IndexOf(StrongFoes, type) >= 0) Roll(StrongDrops, pos, luck);
+        bool strong = System.Array.IndexOf(StrongFoes, type) >= 0;
+        RoomDirector rd = RoomDirector.Instance;
+        bool side = rd != null && rd.Rooms != null && rd.Rooms[rd.RoomIndex].side;
+        Roll(EnemyDrops, pos, side ? luck * SideRoomLuck : luck);       // side rooms: potions / ring chests a bit more often
+        if (strong) Roll(side ? SideStrongDrops : StrongDrops, pos, luck);     // TEST (Devaun 12-11): side rooms use their own table
     }
 
     static void Roll(DropEntry[] table, Vector2 pos, float luck)

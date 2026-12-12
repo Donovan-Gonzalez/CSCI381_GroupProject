@@ -50,6 +50,7 @@ public class HeroController : MonoBehaviour
     public float hpDrain = 0f;        // health lost per second (stops at 1 HP)
     [System.NonSerialized] public Consumable Item;           // single-use item in the ITEM slot (null = none)
     public int ItemCount;             // how many of it you hold
+    public readonly Dictionary<int, int> FunctionOffers = new Dictionary<int, int>();   // weapon id -> function rewards offered (function chests cycle weapons)
     public float dropBonus = 0f;      // enemy drops more likely: 0.1 = +10%
     public float lifeSteal = 0f;          // reward buffs: share of hit damage returned as health (0.03 = 3%)
     public float moveSpeed = 7f;      // was 5.5: the bigger rooms need a faster hero

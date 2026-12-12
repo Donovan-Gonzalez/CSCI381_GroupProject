@@ -59,7 +59,10 @@ public static class RunGenerator
     const int MaxRanged = 2;           // no more than this many ranged enemies in a room
     const int BudgetBase = 6;          // budget of a room at depth d = BudgetBase + BudgetPerDepth * d (+0 or +1)
     const int BudgetPerDepth = 2;
-    const int SideRoomDiscount = 1;    // side rooms are a little easier than the main-path room they branch off
+    const int SideRoomBonus = 4;       // side rooms get this much MORE budget than the room they branch off (was 1 less; Devaun 12-11)
+    const int SideRoomExtraFoes = 2;   // and may hold this many more enemies than a main room
+    const double SideStrongWeight = 1.5;   // in side rooms, strong enemies (they drop balance / function chests) are picked this much more often
+    public static readonly FoeType[] StrongFoes = { FoeType.Shielder, FoeType.Necromancer, FoeType.Charger };
     const int StageBudgetBonus = 2;    // every later stage adds this much to every room's budget
     const int StageExtraFoesFrom = 3;  // from this stage on, rooms may hold one more enemy
 
@@ -221,7 +224,9 @@ public static class RunGenerator
             int idx = mainRooms + s;
             int parent = sideParents[s];
             int depth = Mathf.Max(1, parent + depthShift);  // (a side room off the tutorial room counts as depth 1)
-            FoeType[] foes = PickFoes(rng, stage, depth, BudgetFor(rng, depth) + stageBonus - SideRoomDiscount, maxFoes);
+            FoeType[] foes = PickFoes(rng, stage, depth, BudgetFor(rng, depth) + stageBonus + SideRoomBonus, maxFoes + SideRoomExtraFoes, true);
+            // (every side room starts with one strong enemy, see PickFoes.) Stage 1's first side room: it also always drops a balance item.
+            bool guaranteed = stage == 1 && s == 0;
 
             // hint only for enemy types the player hasn't met yet by the time they reach the room it branches off
             HashSet<FoeType> met = new HashSet<FoeType>();
@@ -234,7 +239,8 @@ public static class RunGenerator
                 foes = foes,
                 gx = sideCells[s].x,
                 gy = sideCells[s].y,
-                side = true
+                side = true,
+                guaranteedBalance = guaranteed
             };
             links[parent].Add(idx);
         }
@@ -317,17 +323,31 @@ public static class RunGenerator
     }
 
     // Picks encounters until the budget is spent. A swarm uses one slot and expands after selection.
-    static FoeType[] PickFoes(System.Random rng, int stage, int depth, int budget, int maxFoes)
+    static FoeType[] PickFoes(System.Random rng, int stage, int depth, int budget, int maxFoes, bool side = false)
     {
         List<EnemyEntry> eligible = new List<EnemyEntry>();
         foreach (EnemyEntry e in Pool) if (e.minDepth <= depth && e.minStage <= stage) eligible.Add(e);
         if (eligible.Count == 0) return new[] { FoeType.Brute, FoeType.Brute };
+
+        // side rooms: one random strong enemy this stage allows is picked first (even below its usual depth),
+        // paid from the budget; the rest of the budget is then filled as usual
+        List<EnemyEntry> strongPool = new List<EnemyEntry>();
+        if (side)
+            foreach (EnemyEntry e in Pool)
+                if (e.minStage <= stage && System.Array.IndexOf(StrongFoes, e.type) >= 0) strongPool.Add(e);
 
         List<FoeType> best = null;
         for (int attempt = 0; attempt < 10; attempt++)
         {
             List<FoeType> picked = new List<FoeType>();
             int left = budget, ranged = 0;
+            if (strongPool.Count > 0)
+            {
+                EnemyEntry first = strongPool[rng.Next(strongPool.Count)];
+                picked.Add(first.type);
+                left -= first.cost;
+                if (first.ranged) ranged++;
+            }
             while (picked.Count < maxFoes)
             {
                 List<EnemyEntry> options = new List<EnemyEntry>();
@@ -339,7 +359,9 @@ public static class RunGenerator
                     int already = picked.FindAll(t => t == e.type).Count;
                     if (already >= (e.type == FoeType.SkeletonSwarm || e.type == FoeType.Necromancer ? 1 : MaxSameType)) continue;   // one swarm / one necromancer per room
                     options.Add(e);
-                    weights.Add(1.0 / (1 + already));       // the more of a type already in the room, the less likely another one is
+                    double w = 1.0 / (1 + already);       // the more of a type already in the room, the less likely another one is
+                    if (side && System.Array.IndexOf(StrongFoes, e.type) >= 0) w *= SideStrongWeight;
+                    weights.Add(w);
                 }
                 if (options.Count == 0) break;
 
