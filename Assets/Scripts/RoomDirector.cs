@@ -55,6 +55,9 @@ public class RoomDirector : MonoBehaviour
         public string desc;
         public System.Action apply;    // null = "keep what you have"
         public string icon;            // weapon name for the card's icon (null = use the title)
+        public string pic;             // picture name (Resources/Pixel/Extra/pic_<pic>); wins over icon
+        public string drawback;        // bad part, drawn under a red DRAWBACK label (null = none)
+        public bool dim;               // draw the icon grayed out (the card that leaves the item behind)
     }
 
     public static RoomDirector Instance { get; private set; }
@@ -1057,32 +1060,66 @@ public class RoomDirector : MonoBehaviour
     // alwaysScreen = true (boss): even a reward with no choice stops on an OK screen, so the player isn't thrown into the next stage
     const float RefuseHeal = 20f;      // health for refusing a balance item or skipping a function
 
+    // the picture the reward screen shows for a reward (null = none, so its weapon icon is used)
+    static string PicOf(Reward r)
+    {
+        if (r is Wearable) return ((Wearable)r).pic;
+        if (r is Consumable) return ((Consumable)r).pic;
+        if (r is ElementReward) return ((ElementReward)r).pic;
+        if (r is FunctionReward) return ((FunctionReward)r).pic;
+        return null;
+    }
+
     public void ShowReward(Reward r, GState after = GState.Playing, bool alwaysScreen = false)
     {
         if (r.tier == Tier.Heal) { r.Give(Hero); return; }
         List<RewardOption> opts = new List<RewardOption>();
         string sub = r.tier + " reward";
+        string pic = PicOf(r);
         if (r is Wearable w && (w.SlotsFull(Hero) || w is BalanceItem))     // balance items always ask; rings only when full (then pick one to take off)
         {
             string kind = w is Ring ? "Rings" : "Balance slots", one = w is Ring ? "a ring" : "an item";
             sub = w.SlotsFull(Hero) ? kind + " full  -  Accept, then choose " + one + " to replace.  Refuse leaves it."
                                     : "Balance item  -  Accept to wear it (it has a drawback).  Refuse leaves it.";
-            opts.Add(new RewardOption { title = "Accept", desc = r.desc, apply = () => AcceptWear(w), icon = r.icon });
+            BalanceItem bi = r as BalanceItem;
+            opts.Add(new RewardOption
+            {
+                title = "Accept",
+                desc = bi != null && bi.drawback != null ? r.desc.Replace(" " + bi.drawback, "") : r.desc,
+                drawback = bi != null ? bi.drawback : null,
+                apply = () => AcceptWear(w),
+                icon = r.icon,
+                pic = pic
+            });
             bool healOnRefuse = w is BalanceItem;      // refusing a balance item gives a little health back
-            opts.Add(new RewardOption { title = "Refuse", desc = healOnRefuse ? "Leave it.  +" + RefuseHeal + " health." : "Leave it.",
-                                        apply = healOnRefuse ? (System.Action)(() => Hero.Heal(RefuseHeal)) : null, icon = r.icon });
+            opts.Add(new RewardOption
+            {
+                title = "Refuse",
+                desc = healOnRefuse ? "Leave it.  +" + RefuseHeal + " health." : "Leave it.",
+                apply = healOnRefuse ? (System.Action)(() => Hero.Heal(RefuseHeal)) : null,
+                icon = r.icon,
+                pic = pic,
+                dim = true
+            });
         }
         else if (r.AskFirst && !(r is Wearable))     // (a ring / balance item with a free slot is just put on, below)
         {
-            opts.Add(new RewardOption { title = "Apply", desc = r.desc, apply = () => r.Give(Hero), icon = r.icon });
+            opts.Add(new RewardOption { title = "Apply", desc = r.desc, apply = () => r.Give(Hero), icon = r.icon, pic = pic });
             bool healOnSkip = r is FunctionReward;     // skipping a function gives a little health back
-            opts.Add(new RewardOption { title = "Skip", desc = healOnSkip ? "Keep what you have.  +" + RefuseHeal + " health." : "Keep what you have.",
-                                        apply = healOnSkip ? (System.Action)(() => Hero.Heal(RefuseHeal)) : null, icon = r.icon });
+            FunctionDef keep = (r as FunctionReward) != null ? ((FunctionReward)r).CurrentAction(Hero) : null;     // Skip shows the action you keep (e.g. the revolver)
+            opts.Add(new RewardOption
+            {
+                title = "Skip",
+                desc = healOnSkip ? "Keep what you have.  +" + RefuseHeal + " health." : "Keep what you have.",
+                apply = healOnSkip ? (System.Action)(() => Hero.Heal(RefuseHeal)) : null,
+                icon = r.icon,
+                pic = keep != null ? FunctionReward.FnPic(r.icon, keep.name) : pic
+            });
         }
         else
         {
             r.Give(Hero);
-            opts.Add(new RewardOption { title = "OK", desc = r.desc, apply = null, icon = r.icon });
+            opts.Add(new RewardOption { title = "OK", desc = r.desc, apply = null, icon = r.icon, pic = pic });
         }
         OfferReward("REWARD  -  " + r.title.ToUpper(), sub, opts, after);
     }
