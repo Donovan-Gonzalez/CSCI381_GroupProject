@@ -26,6 +26,7 @@ public class FoeController : MonoBehaviour
     public bool IsBoss { get { return IsBossType(type); } }
 
     public FoeType type;
+    public bool dropsBalance;     // always drops a balance chest when it dies (RoomDirector.SpawnFoes marks one on stage 1)
     public float hp;
     public float maxHp;
     public float radius;
@@ -1355,9 +1356,21 @@ public class FoeController : MonoBehaviour
     {
         if (contactCd <= 0f && dist < radius + 0.55f)
         {
-            hero.Hit(dmg, pos, this);
+            MeleeHit(dmg, pos);
             contactCd = cooldown;
         }
+    }
+
+    // a melee hit on the hero; the Thorns Chestplate sends part of the health lost back
+    void MeleeHit(float dmg, Vector2 pos)
+    {
+        float before = hero.hp;
+        hero.Hit(dmg, pos, this);
+        float taken = before - hero.hp;
+        if (taken <= 0f || hero.thorns <= 0f || dead) return;
+        float back = taken * hero.thorns;
+        HudView.Float(transform.position + Vector3.up * (radius + 0.4f), Mathf.Max(1, Mathf.RoundToInt(back)).ToString(), new Color(0.55f, 0.75f, 0.35f));
+        ApplyDamage(back);
     }
 
     void Ring(int n) { Ring(n, transform.position, new Color(1f, 0.4f, 0.25f)); }
@@ -1609,7 +1622,7 @@ public class FoeController : MonoBehaviour
         airborne = false;
         bodyCol.isTrigger = false;
         ExtraFx.Play("slam", slamTo, Vector2.one * WcSlamRadius * 2f, 0f, 19, false);
-        if (hero != null && Vector2.Distance(hero.transform.position, slamTo) < WcSlamRadius + 0.3f) hero.Hit(WcSlamDmg, slamTo, this);
+        if (hero != null && Vector2.Distance(hero.transform.position, slamTo) < WcSlamRadius + 0.3f) MeleeHit(WcSlamDmg, slamTo);
         if (phase >= 2) Ring(WcShards, slamTo, RockColor);
         EndMove();
     }
@@ -1832,6 +1845,8 @@ public class FoeController : MonoBehaviour
         if (shatter) ExtraFx.Play("shatter", transform.position, Vector2.one * Mathf.Max(0.5f, radius), 0f, 19, false);
 
         float final = dmg * mult;
+        if (hero != null) final *= hero.damageMul;      // reward damage buffs
+        if (hero != null && hero.lifeSteal > 0f) hero.hp = Mathf.Min(hero.maxHp, hero.hp + final * hero.lifeSteal);     // life steal ring: % of the damage dealt
         if (curseT > 0f) final *= 1f + (curseIce ? IceCurseBonus : CurseBonus);
         flash = 0.08f;
 
@@ -1899,6 +1914,8 @@ public class FoeController : MonoBehaviour
             if (PixelFx.Available) PixelFx.DustPuff(transform.position, radius * 2.8f);
             else FadeSprite.Spawn(transform.position, Vector2.one * radius * 2.4f, new Color(baseColor.r, baseColor.g, baseColor.b, 0.7f), 0.35f, true);
             if (type == FoeType.Slime) SplitOrShatter();    // before FoeDied: the halves must count before the room checks if it's clear
+            Loot.Drop(transform.position, type);        // enemy drops (health orb / chest; strong enemies: function chest)
+            if (dropsBalance) Chest.Spawn(transform.position, Tier.Balance, Tier.Balance);
             RoomDirector.Instance.FoeDied(this);
             Destroy(gameObject);
             return true;

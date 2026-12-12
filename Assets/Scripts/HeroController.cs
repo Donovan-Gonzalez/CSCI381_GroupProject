@@ -15,7 +15,8 @@ public class HeroController : MonoBehaviour
     public static readonly InputAction NextElement = KeyBinds.Lease("NextElement", "<Keyboard>/upArrow").In(RoomDirector.GameplayKeys);
     public static readonly InputAction PrevElement = KeyBinds.Lease("PrevElement", "<Keyboard>/downArrow").In(RoomDirector.GameplayKeys);
     public static readonly InputAction Ability = KeyBinds.Lease("Ability", "<Keyboard>/space").In(RoomDirector.GameplayKeys);
-    public static readonly InputAction Special = KeyBinds.Lease("Special", "<Keyboard>/e").In(RoomDirector.GameplayKeys);   // weapon special (Soul Banner: Soul Burst)
+    public static readonly InputAction Special = KeyBinds.Lease("Special", "<Keyboard>/e").In(RoomDirector.GameplayKeys);
+    public static readonly InputAction UseItem = KeyBinds.Lease("UseItem", "<Keyboard>/q").In(RoomDirector.GameplayKeys);    // single-use item (Items.cs)   // weapon special (Soul Banner: Soul Burst)
 
     // A weapon the hero owns, with the progress made on it this run.
     public class OwnedWeapon
@@ -38,6 +39,20 @@ public class HeroController : MonoBehaviour
     }
 
     public float maxHp = 100f;
+    public float damageMul = 1f;      // reward buffs: 1 = normal, 1.2 = +20% damage
+    public int RingSlots { get { return Character != null ? Character.ringSlots : 3; } }         // rings you can wear at once (per class)
+    public int BalanceSlots { get { return Character != null ? Character.balanceSlots : 3; } }   // balance items you can hold (per class)
+    public readonly List<Wearable> Rings = new List<Wearable>();     // rings you are wearing (see Ring.cs)
+    public readonly List<Wearable> Balance = new List<Wearable>();   // balance items you are wearing (BalanceItems.cs)
+    public float speedBonus = 0f;     // all speed % added up: 0.2 = 20% faster, -0.05 = 5% slower (applied once to moveSpeed)
+    public float thorns = 0f;         // share of melee damage taken that hits the attacker back (0.25 = 25%)
+    public float intervalBonus = 0f;  // all attack interval % added up: 0.3 = attacks take 30% longer (Heavy Weapons)
+    public float hpDrain = 0f;        // health lost per second (stops at 1 HP)
+    [System.NonSerialized] public Consumable Item;           // single-use item in the ITEM slot (null = none)
+    public int ItemCount;             // how many of it you hold
+    public readonly Dictionary<int, int> FunctionOffers = new Dictionary<int, int>();   // weapon id -> function rewards offered (function chests cycle weapons)
+    public float dropBonus = 0f;      // enemy drops more likely: 0.1 = +10%
+    public float lifeSteal = 0f;          // reward buffs: share of hit damage returned as health (0.03 = 3%)
     public float moveSpeed = 7f;      // was 5.5: the bigger rooms need a faster hero
     public const float SurgeRate = 1.5f;   // attack-speed multiplier while Surge is active (was 1.7, feedback #2)
 
@@ -353,9 +368,10 @@ public class HeroController : MonoBehaviour
         float dt = Time.deltaTime;
 
         // ----- timers -----
-        cd -= dt * (SurgeLeft > 0f ? SurgeRate : 1f);
+        cd -= dt * (SurgeLeft > 0f ? SurgeRate : 1f) / Mathf.Max(0.25f, 1f + intervalBonus);     // intervalBonus: longer attack interval
         if (invuln > 0f) invuln -= dt;
         if (flash > 0f) flash -= dt;
+        if (hpDrain > 0f && hp > 1f) hp = Mathf.Max(1f, hp - hpDrain * dt);     // Demonic Equipment (can't kill you by itself)
         SinceDash += dt;
         if (SurgeLeft > 0f) SurgeLeft -= dt;
         UpdateRageAura(dt);
@@ -390,6 +406,11 @@ public class HeroController : MonoBehaviour
         // the frame a reward screen closes, its confirm key (Space) must not also fire the ability (feedback #1)
         if (Ability.WasPressedThisFrame() && Time.frameCount > RoomDirector.ResumeFrame) UseAbility(move);
         if (Special.WasPressedThisFrame()) UseSpecial();
+        if (UseItem.WasPressedThisFrame() && Item != null && ItemCount > 0)
+        {
+            Item.Use(this);
+            if (--ItemCount <= 0) Item = null;
+        }
 
         if (dashT > 0f)
         {
@@ -411,7 +432,7 @@ public class HeroController : MonoBehaviour
         }
         else
         {
-            rb.linearVelocity = move * moveSpeed;
+            rb.linearVelocity = move * moveSpeed * Mathf.Max(0.25f, 1f + speedBonus);     // speedBonus: every speed % added up
         }
 
         // ----- auto aim: nearest enemy, otherwise the way we're walking -----

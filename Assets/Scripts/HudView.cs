@@ -38,6 +38,16 @@ public class HudView : MonoBehaviour
     public static void ClearFloats() { floats.Clear(); }
 
     GUIStyle label;
+    // ring slots (placed by DrawPanel; RoomDirector.SlotPick redraws them on top of the reward screen)
+    const int MaxRingSlots = 8;                              // most ring slots any class can have (HUD rect buffer)
+    readonly Rect[] ringRects = new Rect[MaxRingSlots];
+    Rect ringArea;
+    readonly Rect[] balanceRects = new Rect[MaxRingSlots];  // balance slots (same buffer size)
+    Rect balanceArea;
+    Matrix4x4 panelMatrix = Matrix4x4.identity;
+    float panelK = 1f;
+    Vector2 lastRingMouse;
+    int hoverRing = -1;     // ring slot under the mouse (-1 = none)
     float s = 1f;      // GUI scale (layout is designed for 720 px tall)
     float vw = 1280f;  // virtual width
     Camera cam;
@@ -49,6 +59,7 @@ public class HudView : MonoBehaviour
     static readonly Color BoxLine = new Color(0.42f, 0.44f, 0.52f);
     static readonly Color PanelBg = new Color(0.07f, 0.08f, 0.11f, 0.97f);
 
+    const float EquipW = 704f;          // equipment block width: weapon card + weapon / element cross + item slot
     const int MaxWeaponsPerClass = 3;   // design target: 3 weapons per class (unknown ones show as ???)
 
     void Update()
@@ -60,6 +71,7 @@ public class HudView : MonoBehaviour
             if (floats[i].t > 1f) floats.RemoveAt(i);
         }
         UpdateMenuMouse();
+        UpdateRingMouse();
     }
 
     // ------------------------------------------------------------------ helpers
@@ -209,6 +221,8 @@ public class HudView : MonoBehaviour
         // bottom HUD is laid out for 1280 wide; shrink it (anchored bottom-left) on narrower windows
         float k = Mathf.Min(1f, vw / 1280f);
         GUI.matrix = baseM * Matrix4x4.TRS(new Vector3(0f, 720f * (1f - k), 0f), Quaternion.identity, new Vector3(k, k, 1f));
+        panelMatrix = GUI.matrix;
+        panelK = k;
         DrawPanel(rd, vw / k);
         GUI.matrix = baseM;
 
@@ -341,11 +355,16 @@ public class HudView : MonoBehaviour
             Txt(new Rect(130f, 618f, 206f, 18f), note, 11, nc, TextAnchor.MiddleLeft, false, false);
         }
 
-        Txt(new Rect(16f, 650f, 326f, 60f),
-            "Attacks fire <b>automatically</b> at the nearest enemy (gold marker).\nYou just move: <b>" + HeroController.Move.Keys() + "</b>.",
-            12, Dim, TextAnchor.UpperLeft, false, true);
+        // rings: a row under the character card (in place of the old hint; the controls screen explains auto-attack)
+        DrawRings(rd, h, new Rect(16f, 650f, 326f, 60f));
 
-        DrawEquipment(h, Mathf.Max(356f, pw - 16f - 904f));
+        float ex = Mathf.Max(560f, pw - 16f - EquipW);     // equipment block, anchored to the right edge
+        const float bx = 356f;                             // balance slots fill the whole gap from the rings to the equipment block
+        DrawBalance(rd, h, new Rect(bx, 538f, ex - 12f - bx, 172f));
+        DrawEquipment(h, ex);
+
+        // mouse over a worn ring during gameplay: show its buff
+        if (!rd.SlotPick && hoverRing >= 0 && hoverRing < h.Rings.Count) DrawRingTip(h.Rings[hoverRing], ringArea);     // fixed spot over the ring row (same as the ring pick)
     }
 
     // Picks labels for the slots around the selected one, in priority order of the offsets.
@@ -381,11 +400,11 @@ public class HudView : MonoBehaviour
     //   middle = a cross: Left / Right row = weapons, Up / Down column = action / elements of the equipped weapon.
     void DrawEquipment(HeroController h, float ex)
     {
-        const float W = 904f, BW = 84f, BH = 32f, G = 4f;
+        const float W = EquipW, BW = 84f, BH = 32f, G = 4f;
         Box(new Rect(ex, 530f, W, 184f), new Color(0.06f, 0.07f, 0.09f), new Color(0.3f, 0.32f, 0.4f), 2f, 10f);
         Txt(new Rect(ex + 14f, 534f, 200f, 16f), "EQUIPMENT", 12, Dim, TextAnchor.MiddleLeft, true, false);
 
-        float cx = ex + W / 2f;
+        float cx = ex + 12f + 196f + 16f + 234f;      // the cross sits right of the weapon card (234 = half its width incl. arrows)
         float rowY = 622f;
         HeroController.OwnedWeapon eq = h.Equipped;
 
@@ -416,14 +435,32 @@ public class HudView : MonoBehaviour
         string sub = eq.elementSlot == 0 ? eq.SlotName(0) : CombatData.ElementNames[eq.ElementAt(eq.elementSlot)];
         Txt(c, eq.Def.name + "\n<color=#ffd84a>+ " + sub + "</color>", 11, Color.white, TextAnchor.MiddleCenter, true, false);
 
-        // ---- cards ----
-        DrawWeaponCard(new Rect(ex + 12f, 552f, 196f, 136f), h, 0);
-        DrawWeaponCard(new Rect(ex + W - 12f - 196f, 552f, 196f, 136f), h, 1);
+        // ---- single-use item slot: the empty corner right of the element column, above the weapon row ----
+        Rect it = new Rect(cx + BW / 2f + 14f, 548f, ex + W - 12f - (cx + BW / 2f + 14f), 62f);
+        Box(it, new Color(0.12f, 0.13f, 0.18f), BoxLine, 1f, 6f);
+        Txt(new Rect(it.x + 8f, it.y + 4f, it.width - 16f, 14f), "ITEM", 11, Dim, TextAnchor.MiddleLeft, true, false);
+        if (h.Item != null)
+        {
+            Sprite ip = h.Item.pic != null ? EmberFx.Pic(h.Item.pic) : null;
+            float tx = 8f;
+            if (ip != null)      // the item's picture on the left
+            {
+                ip.texture.filterMode = FilterMode.Bilinear;
+                GUI.DrawTexture(new Rect(it.x + 6f, it.y + 18f, 40f, 40f), ip.texture, ScaleMode.ScaleToFit);
+                tx = 52f;
+            }
+            Txt(new Rect(it.x + tx, it.y + 18f, it.width - tx - 8f, 20f), h.Item.title + "  x" + h.ItemCount, 14, Color.white, TextAnchor.MiddleLeft, true, false);
+            Txt(new Rect(it.x + tx, it.y + 38f, it.width - tx - 8f, 18f), "[" + HeroController.UseItem.Keys() + "] use", 12, Gold, TextAnchor.MiddleLeft, true, false);
+        }
+        else Txt(new Rect(it.x + 8f, it.y + 20f, it.width - 16f, 36f), "(empty)", 12, Dim, TextAnchor.MiddleLeft, false, false);
+
+        // ---- card: the weapon you have equipped ----
+        DrawWeaponCard(new Rect(ex + 12f, 552f, 196f, 136f), h, h.WeaponSlot);
     }
 
     void DrawWeaponCard(Rect r, HeroController h, int slot)
     {
-        string role = slot == 0 ? "PRIMARY" : "SECONDARY";
+        string role = "EQUIPPED";
         bool owned = slot < h.Weapons.Count;
         bool active = owned && slot == h.WeaponSlot;
 
@@ -548,6 +585,7 @@ public class HudView : MonoBehaviour
             { HeroController.NextElement.Keys() + " / " + HeroController.PrevElement.Keys(), "Switch element  (none / the ones you have earned)" },
             { HeroController.Ability.Keys(), "Character ability  (Vanguard: Dash, Ember: Roll, Sorcerer: Blink)" },
             { HeroController.Special.Keys(), "Special  (Ember: Rapid Fire / Soul Banner: Soul Burst / Homerun: charge)" },
+            { HeroController.UseItem.Keys(), "Use your single-use item  (ITEM slot, e.g. Bomb)" },
             { RoomDirector.Pause.Keys(), "Pause" }
         };
 
@@ -873,6 +911,131 @@ public class HudView : MonoBehaviour
         }
     }
 
+    // ring slots in a row under the character card; the selected one is outlined in gold while you pick a ring to take off
+    void DrawRings(RoomDirector rd, HeroController h, Rect area)
+    {
+        ringArea = area;
+        int n = Mathf.Min(h.RingSlots, MaxRingSlots);
+        const float S = 44f, gap = 6f;                      // small square slots
+        Txt(new Rect(area.x, area.y - 2f, area.width, 14f), "RINGS", 11, Dim, TextAnchor.MiddleLeft, true, false);
+        float top = area.y + 14f;
+        for (int i = 0; i < n; i++)
+        {
+            Rect r = new Rect(area.x + i * (S + gap), top, S, S);
+            ringRects[i] = r;
+            bool worn = i < h.Rings.Count;
+            bool pick = rd.SlotPick && rd.Pending is Ring;
+            bool sel = pick && i == rd.SlotSel;
+            Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : (pick ? Color.white : BoxLine), sel ? 3f : 1f, 6f);
+            if (worn) RingIcon(new Rect(r.x + 7f, r.y + 7f, S - 14f, S - 14f), h.Rings[i]);
+        }
+    }
+
+    // a ring icon (no art yet): a colored ring with the ring's initial in the middle
+    void RingIcon(Rect r, Wearable ring)
+    {
+        Sprite p = ring.pic != null ? EmberFx.Pic(ring.pic) : null;
+        if (p != null)      // its own picture
+        {
+            p.texture.filterMode = FilterMode.Bilinear;     // 512px picture drawn small: smooth
+            GUI.DrawTexture(r, p.texture, ScaleMode.ScaleToFit);
+            return;
+        }
+        Box(r, Color.clear, ring.color, 4f, r.width / 2f);
+        Txt(r, ring.Initial, 13, ring.color, TextAnchor.MiddleCenter, true, false);
+    }
+
+    // balance item slots (stacked), between the rings and the equipment block: color bar, name, and its effect
+    void DrawBalance(RoomDirector rd, HeroController h, Rect area)
+    {
+        balanceArea = area;
+        int n = Mathf.Min(h.BalanceSlots, MaxRingSlots);
+        const float gap = 4f;
+        bool pick = rd.SlotPick && rd.Pending is BalanceItem;
+        Txt(new Rect(area.x, area.y - 2f, area.width, 14f), "BALANCE", 11, Dim, TextAnchor.MiddleLeft, true, false);
+        float top = area.y + 14f, hgt = (area.height - 14f + gap) / n - gap;
+        for (int i = 0; i < n; i++)
+        {
+            Rect r = new Rect(area.x, top + i * (hgt + gap), area.width, hgt);
+            balanceRects[i] = r;
+            bool sel = pick && i == rd.SlotSel;
+            Box(r, new Color(0.12f, 0.13f, 0.18f), sel ? Gold : (pick ? Color.white : BoxLine), sel ? 3f : 1f, 6f);
+            if (i < h.Balance.Count)
+            {
+                Wearable b = h.Balance[i];
+                Sprite bp = b.pic != null ? EmberFx.Pic(b.pic) : null;
+                float tx = 16f;                                  // where the text starts
+                if (bp != null)      // its own picture on the left
+                {
+                    float ic = Mathf.Min(r.height - 8f, 40f);
+                    bp.texture.filterMode = FilterMode.Bilinear;
+                    GUI.DrawTexture(new Rect(r.x + 6f, r.y + (r.height - ic) / 2f, ic, ic), bp.texture, ScaleMode.ScaleToFit);
+                    tx = ic + 12f;
+                }
+                else Fill(new Rect(r.x + 6f, r.y + 6f, 4f, r.height - 12f), b.color);
+                Txt(new Rect(r.x + tx, r.y + 3f, r.width - tx - 6f, 18f), b.title, 12, b.color, TextAnchor.MiddleLeft, true, false);
+                Txt(new Rect(r.x + tx, r.y + 20f, r.width - tx - 6f, r.height - 22f), b.desc, 10, Color.white, TextAnchor.UpperLeft, false, true);
+            }
+            else Txt(new Rect(r.x + 16f, r.y, r.width - 22f, r.height), "(empty)", 11, Dim, TextAnchor.MiddleLeft, false, false);
+        }
+    }
+
+    // ring pick: the reward card stays up; the ring slots are drawn again on top, highlighted, with the selected ring's buff
+    void DrawRingPick(RoomDirector rd)
+    {
+        HeroController h = rd.Hero;
+        if (h == null) return;
+        bool bal = rd.Pending is BalanceItem;
+        Txt(new Rect(0f, 476f, vw, 26f), (bal ? "BALANCE FULL  -  choose an item (" + RoomDirector.MenuUp.Keys() + " / " + RoomDirector.MenuDown.Keys() + ")" : "RINGS FULL  -  choose a ring") + " to take off (" + RoomDirector.ConfirmReward.Keys() + " or click)     "
+            + RoomDirector.Back.Keys() + " = back", 17, Gold, TextAnchor.MiddleCenter, true, false);
+
+        Matrix4x4 old = GUI.matrix;
+        GUI.matrix = panelMatrix;
+        if (bal) DrawBalance(rd, h, balanceArea);       // (balance rows already show each item's effect)
+        else
+        {
+            DrawRings(rd, h, ringArea);
+            if (rd.SlotSel < h.Rings.Count) DrawRingTip(h.Rings[rd.SlotSel], ringArea);     // centered over the whole ring row
+        }
+        GUI.matrix = old;
+    }
+
+    // a ring's name and buff in a box just above its slot
+    void DrawRingTip(Wearable ring, Rect slot)
+    {
+        Rect tip = new Rect(slot.x, slot.y - 58f, Mathf.Max(240f, slot.width), 52f);
+        Box(tip, new Color(0.08f, 0.09f, 0.12f), Gold, 2f, 8f);
+        Txt(new Rect(tip.x + 10f, tip.y + 4f, tip.width - 20f, 20f), ring.title, 14, Gold, TextAnchor.MiddleLeft, true, false);
+        Txt(new Rect(tip.x + 10f, tip.y + 24f, tip.width - 20f, 24f), ring.desc, 13, Color.white, TextAnchor.UpperLeft, false, true);
+    }
+
+    // mouse over the ring slots: during gameplay it shows the ring's buff (hoverRing);
+    // during the ring pick, moving over a ring selects it and a click takes it off
+    void UpdateRingMouse()
+    {
+        hoverRing = -1;
+        RoomDirector rd = RoomDirector.Instance;
+        Mouse m = Mouse.current;
+        GState st = RoomDirector.State;
+        if (rd == null || m == null || (st != GState.Playing && !(st == GState.Reward && rd.SlotPick))) return;
+        Vector2 p = m.position.ReadValue();
+        Vector2 g = new Vector2(p.x / s, (Screen.height - p.y) / s);
+        g = new Vector2(g.x / panelK, (g.y - 720f * (1f - panelK)) / panelK);     // into the bottom panel's (scaled) space
+        bool moved = p != lastRingMouse;
+        lastRingMouse = p;
+        bool bal = rd.SlotPick && rd.Pending is BalanceItem;      // picking a balance slot: use those rects instead
+        Rect[] rects = bal ? balanceRects : ringRects;
+        int count = rd.Hero == null ? 0 : (bal ? rd.Hero.BalanceSlots : rd.Hero.RingSlots);
+        for (int i = 0; i < Mathf.Min(count, MaxRingSlots); i++)
+        {
+            if (!rects[i].Contains(g)) continue;
+            if (!bal) hoverRing = i;
+            if (!rd.SlotPick) continue;
+            if (moved) rd.HoverSlot(i);
+            if (m.leftButton.wasPressedThisFrame) rd.SwapSlot(i);
+        }
+    }
+
     void DrawReward(RoomDirector rd)
     {
         Fill(new Rect(0f, 0f, vw, 720f), new Color(0f, 0f, 0f, 0.8f));
@@ -889,13 +1052,14 @@ public class HudView : MonoBehaviour
             bool sel = (i == rd.RewardSel);
             Box(r, new Color(0.11f, 0.12f, 0.17f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
             Txt(new Rect(r.x + 14f, r.y + 8f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + o.title, 22, sel ? Gold : Color.white, TextAnchor.MiddleLeft, true, false);
-            WeaponIcon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), o.title, Color.white);
+            WeaponIcon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), o.icon ?? o.title, Color.white);     // icon = the weapon the reward is for
             Txt(new Rect(r.x + 14f, r.y + 50f, cw - 28f, 130f), o.desc, 14, Color.white, TextAnchor.UpperLeft, false, true);
         }
 
         string keys = n > 1 ? RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + (n > 2 ? " / " + RoomDirector.Choice3.Keys() : "")
                              + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to choose    |    " : "";
         Txt(new Rect(0f, 440f, vw, 30f), keys + RoomDirector.ConfirmReward.Keys() + " to confirm", 20, Color.white, TextAnchor.MiddleCenter, true, false);
+        if (rd.SlotPick) DrawRingPick(rd);
     }
 
     void DrawPause()

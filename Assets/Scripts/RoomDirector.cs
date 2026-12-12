@@ -25,11 +25,13 @@ public class RoomDirector : MonoBehaviour
     public static readonly InputAction Choice3 = KeyBinds.Lease("Choice3", "<Keyboard>/3").In(StartKeys, WeaponPickKeys, RewardKeys);      // hero / weapon / reward 3
     public static readonly InputAction MenuNext = KeyBinds.Lease("MenuNext", "<Keyboard>/rightArrow", "<Keyboard>/d").In(StartKeys, WeaponPickKeys, RewardKeys);
     public static readonly InputAction MenuPrev = KeyBinds.Lease("MenuPrev", "<Keyboard>/leftArrow", "<Keyboard>/a").In(StartKeys, WeaponPickKeys, RewardKeys);
+    public static readonly InputAction MenuUp = KeyBinds.Lease("MenuUp", "<Keyboard>/upArrow", "<Keyboard>/w").In(RewardKeys);        // balance column pick (a vertical list)
+    public static readonly InputAction MenuDown = KeyBinds.Lease("MenuDown", "<Keyboard>/downArrow", "<Keyboard>/s").In(RewardKeys);
     public static readonly InputAction Confirm = KeyBinds.Lease("Confirm", "<Keyboard>/enter", "<Keyboard>/space").In(StartKeys, WeaponPickKeys);
     // feedback #1: Space confirms too. The hero ignores Space on the frame the screen closes (ResumeFrame),
     // and the screen ignores confirms for a moment after it opens, so a Space held in combat can't pick by accident.
     public static readonly InputAction ConfirmReward = KeyBinds.Lease("ConfirmReward", "<Keyboard>/enter", "<Keyboard>/space").In(RewardKeys);
-    public static readonly InputAction Back = KeyBinds.Lease("Back", "<Keyboard>/escape", "<Keyboard>/backspace").In(WeaponPickKeys);
+    public static readonly InputAction Back = KeyBinds.Lease("Back", "<Keyboard>/escape", "<Keyboard>/backspace").In(WeaponPickKeys, RewardKeys);
     public static readonly InputAction Pause = KeyBinds.Lease("Pause", "<Keyboard>/p", "<Keyboard>/escape").In(GameplayKeys, PauseKeys);
     public static readonly InputAction Retry = KeyBinds.Lease("Retry", "<Keyboard>/r").In(EndKeys, PauseKeys);     // also from the pause menu: restart the run
     public static readonly InputAction ToTitle = KeyBinds.Lease("ToTitle", "<Keyboard>/t").In(EndKeys, PauseKeys);   // also from the pause menu: back to the title screen
@@ -43,6 +45,7 @@ public class RoomDirector : MonoBehaviour
         public int gx, gy;        // cell on the dungeon map (x = right, y = up)
         public int[] links;       // rooms this one has a door to (list each pair once, either side)
         public bool side;         // optional room: a CHEST appears when it is cleared (instead of the normal room reward)
+        public bool guaranteedBalance;   // one strong enemy in this room always drops a balance chest (stage 1's first side room)
     }
 
     // one choice on the reward screen
@@ -51,6 +54,7 @@ public class RoomDirector : MonoBehaviour
         public string title;
         public string desc;
         public System.Action apply;    // null = "keep what you have"
+        public string icon;            // weapon name for the card's icon (null = use the title)
     }
 
     public static RoomDirector Instance { get; private set; }
@@ -94,6 +98,10 @@ public class RoomDirector : MonoBehaviour
     const float RewardConfirmDelay = 0.35f;
     public static int ResumeFrame { get; private set; } = -1;   // frame a reward screen closed: the ability key is ignored on it
     bool rewardPending;     // a room reward is about to show: keep the door shut until it's picked
+    // slot pick: you accepted a ring / balance item with every slot full -> pick a worn one to take off (the reward card stays up)
+    public bool SlotPick { get; private set; }
+    public int SlotSel { get; private set; }
+    public Wearable Pending { get; private set; }     // the ring / balance item waiting for a slot
 
     // keybinds menu (GState.Keybinds: opened from Title or Paused, Esc goes back)
     GState keybindsReturn;                           // the screen the menu was opened from
@@ -552,6 +560,7 @@ public class RoomDirector : MonoBehaviour
 
             case GState.Reward:
                 {
+                    if (SlotPick) { UpdateSlotPick(); break; }
                     int n = RewardOptions.Count;
                     if (n == 0) { CloseReward(); break; }
                     if (Choice1.WasPressedThisFrame()) RewardSel = 0;
@@ -563,6 +572,7 @@ public class RoomDirector : MonoBehaviour
                     {
                         RewardOption o = RewardOptions[RewardSel];
                         if (o.apply != null) o.apply();
+                        if (SlotPick) break;                    // accepted a ring with every slot full: pick one to take off first
                         ResumeFrame = Time.frameCount;          // this Space press must not also fire the ability
                         CloseReward();
                     }
@@ -644,6 +654,9 @@ public class RoomDirector : MonoBehaviour
     {
         CancelInvoke();         // drop any reward / win that was still scheduled
         rewardPending = false;
+        SlotPick = false;
+        Pending = null;
+        rewardQueue.Clear();
         foreach (FoeController f in FindObjectsByType<FoeController>()) Destroy(f.gameObject);
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
@@ -656,6 +669,7 @@ public class RoomDirector : MonoBehaviour
         foreach (SpiritGhost x in FindObjectsByType<SpiritGhost>()) Destroy(x.gameObject);
         foreach (HomerunBall x in FindObjectsByType<HomerunBall>()) Destroy(x.gameObject);
         foreach (Fissure x in FindObjectsByType<Fissure>()) Destroy(x.gameObject);
+        Loot.ClearAll();                                // dropped loot (health orbs, chests)
         PoisonPool.ClearAll();
         BlackHole.ClearAll();
         ElementProcs.Reset();
@@ -767,6 +781,13 @@ public class RoomDirector : MonoBehaviour
                 Vector2 offset = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * swarmRadius;
                 SpawnFoe(type, center + offset);
             }
+        }
+
+        if (def.guaranteedBalance)      // mark one strong enemy: it always drops a balance chest
+        {
+            foreach (FoeController f in FindObjectsByType<FoeController>())
+                if (System.Array.IndexOf(RunGenerator.StrongFoes, f.type) >= 0) { f.dropsBalance = true; break; }
+            def.guaranteedBalance = false;      // only once, even if the room is entered again
         }
     }
 
@@ -985,12 +1006,9 @@ public class RoomDirector : MonoBehaviour
         }
         else
         {
-            SetDoor(true);                               // room cleared -> unlock the door and heal a bit
-            Hero.Heal(15f);
+            SetDoor(true);                               // room cleared -> unlock the door
             HudView.Float(Hero.transform.position + Vector3.up * 1.6f, "DOOR UNLOCKED", new Color(0.5f, 1f, 0.6f));
-            if (Rooms[RoomIndex].side) { SpawnChest(); return; }     // optional room: a chest instead of the normal reward
-            rewardPending = true;
-            Invoke("RoomReward", 0.6f);
+            if (Rooms[RoomIndex].side) Chest.Spawn(foe.transform.position, Tier.Element, Tier.Element, false, Tier.Balance);     // side room: an element chest; a balance item once you have every element
         }
     }
 
@@ -1000,6 +1018,26 @@ public class RoomDirector : MonoBehaviour
     {
         SetState(afterReward);
         if (advanceAfterReward) { advanceAfterReward = false; NextStage(); }
+        ShowNextQueued();
+    }
+
+    // more rewards waiting to be shown one after another (a merged chest). Each one is rolled when its turn
+    // comes, so it never repeats something you got a moment ago.
+    readonly Queue<System.Func<Reward>> rewardQueue = new Queue<System.Func<Reward>>();
+
+    public void QueueReward(System.Func<Reward> roll)
+    {
+        rewardQueue.Enqueue(roll);
+        ShowNextQueued();
+    }
+
+    void ShowNextQueued()
+    {
+        while (rewardQueue.Count > 0 && State == GState.Playing)
+        {
+            Reward r = rewardQueue.Dequeue()();
+            if (r != null) ShowReward(r);      // (Heal is given quietly, so the loop goes on to the next one)
+        }
     }
 
     void OfferReward(string title, string sub, List<RewardOption> options, GState after)
@@ -1014,6 +1052,91 @@ public class RoomDirector : MonoBehaviour
         SetState(options.Count > 0 ? GState.Reward : after);
     }
 
+    // one reward (chest / boss): Heal is given quietly; anything else opens the reward screen to tell the player.
+    // Rewards with AskFirst (weapon functions) show Apply / Skip; the rest are given right away and show OK.
+    // alwaysScreen = true (boss): even a reward with no choice stops on an OK screen, so the player isn't thrown into the next stage
+    const float RefuseHeal = 20f;      // health for refusing a balance item or skipping a function
+
+    public void ShowReward(Reward r, GState after = GState.Playing, bool alwaysScreen = false)
+    {
+        if (r.tier == Tier.Heal) { r.Give(Hero); return; }
+        List<RewardOption> opts = new List<RewardOption>();
+        string sub = r.tier + " reward";
+        if (r is Wearable w && (w.SlotsFull(Hero) || w is BalanceItem))     // balance items always ask; rings only when full (then pick one to take off)
+        {
+            string kind = w is Ring ? "Rings" : "Balance slots", one = w is Ring ? "a ring" : "an item";
+            sub = w.SlotsFull(Hero) ? kind + " full  -  Accept, then choose " + one + " to replace.  Refuse leaves it."
+                                    : "Balance item  -  Accept to wear it (it has a drawback).  Refuse leaves it.";
+            opts.Add(new RewardOption { title = "Accept", desc = r.desc, apply = () => AcceptWear(w), icon = r.icon });
+            bool healOnRefuse = w is BalanceItem;      // refusing a balance item gives a little health back
+            opts.Add(new RewardOption { title = "Refuse", desc = healOnRefuse ? "Leave it.  +" + RefuseHeal + " health." : "Leave it.",
+                                        apply = healOnRefuse ? (System.Action)(() => Hero.Heal(RefuseHeal)) : null, icon = r.icon });
+        }
+        else if (r.AskFirst && !(r is Wearable))     // (a ring / balance item with a free slot is just put on, below)
+        {
+            opts.Add(new RewardOption { title = "Apply", desc = r.desc, apply = () => r.Give(Hero), icon = r.icon });
+            bool healOnSkip = r is FunctionReward;     // skipping a function gives a little health back
+            opts.Add(new RewardOption { title = "Skip", desc = healOnSkip ? "Keep what you have.  +" + RefuseHeal + " health." : "Keep what you have.",
+                                        apply = healOnSkip ? (System.Action)(() => Hero.Heal(RefuseHeal)) : null, icon = r.icon });
+        }
+        else
+        {
+            r.Give(Hero);
+            opts.Add(new RewardOption { title = "OK", desc = r.desc, apply = null, icon = r.icon });
+        }
+        OfferReward("REWARD  -  " + r.title.ToUpper(), sub, opts, after);
+    }
+
+    // ---- rings / balance items: picking a slot ----
+    // Accept: put it on, or (every slot full) start the slot pick
+    void AcceptWear(Wearable w)
+    {
+        if (!w.SlotsFull(Hero)) { w.Give(Hero); return; }
+        Pending = w;
+        SlotPick = true;
+        SlotSel = 0;
+        rewardOpenedAt = Time.unscaledTime;     // so the same key press can't also pick a slot
+    }
+
+    void UpdateSlotPick()
+    {
+        int n = Pending.Worn(Hero).Count;
+        bool column = Pending is BalanceItem;       // balance slots are a column: up / down; rings are a row: left / right
+        if ((column ? MenuDown : MenuNext).WasPressedThisFrame()) SlotSel = (SlotSel + 1) % n;
+        if ((column ? MenuUp : MenuPrev).WasPressedThisFrame()) SlotSel = (SlotSel + n - 1) % n;
+        if (Choice1.WasPressedThisFrame()) SlotSel = 0;
+        if (Choice2.WasPressedThisFrame() && n > 1) SlotSel = 1;
+        if (Choice3.WasPressedThisFrame() && n > 2) SlotSel = 2;
+        if (Back.WasPressedThisFrame()) { BackFromSlotPick(); return; }
+        if (ConfirmReward.WasPressedThisFrame() && Time.unscaledTime - rewardOpenedAt >= RewardConfirmDelay) SwapSlot(SlotSel);
+    }
+
+    // mouse over a slot (HudView)
+    public void HoverSlot(int slot)
+    {
+        if (SlotPick && slot >= 0 && slot < Pending.Worn(Hero).Count) SlotSel = slot;
+    }
+
+    // back to Accept / Refuse
+    public void BackFromSlotPick()
+    {
+        SlotPick = false;
+        Pending = null;
+        rewardOpenedAt = Time.unscaledTime;
+    }
+
+    // take off the one in this slot, put the new one on, close the reward screen (keys or a click in HudView)
+    public void SwapSlot(int slot)
+    {
+        if (!SlotPick || slot < 0 || slot >= Pending.Worn(Hero).Count) return;
+        Pending.Replace(Hero, slot);      // the new one goes in the same slot
+        SlotPick = false;
+        Pending = null;
+        ResumeFrame = Time.frameCount;
+        CloseReward();
+    }
+
+    // (no longer called: main rooms give no reward screen now - see ShowReward / Chest)
     // room 1 -> an ACTION for the primary weapon, rooms 2 and 3 -> an ELEMENT
     void RoomReward()
     {
@@ -1080,41 +1203,22 @@ public class RoomDirector : MonoBehaviour
         }
     }
 
-    // stage boss -> pick a SECONDARY weapon from the class's other weapons (then the next stage, or the win screen after the last one)
+    // stage boss -> ONE Weapon-tier reward on the reward screen, then the next stage (or the win screen after the last one)
     void BossCleared()
     {
         if (State != GState.Playing || Hero == null) return;
         bool lastStage = Stage >= StageCount;
         EarnedWeapon = null;                     // (the win screen only mentions a weapon from THIS boss)
 
-        List<RewardOption> opts = new List<RewardOption>();
-        foreach (int id in Hero.Character.weapons)
-        {
-            if (Hero.HasWeapon(id)) continue;
-            int wid = id;
-            WeaponDef wd = CombatData.Weapons[wid];
-            opts.Add(new RewardOption
-            {
-                title = wd.name,
-                desc = wd.blurb,
-                apply = () => { Hero.AddWeapon(wid); EarnedWeapon = wd.name; }
-            });
-        }
-        if (opts.Count == 0 && !lastStage)       // every weapon owned already: a placeholder boss reward (Devaun: swap for the real ones)
-        {
-            opts.Add(new RewardOption { title = "Full Heal", desc = "Restores all of your health.", apply = () => Hero.Heal(Hero.maxHp) });
-            opts.Add(new RewardOption { title = "Vitality Charm", desc = "+20 max health for the rest of the run, and heals 20.", apply = () => { Hero.maxHp += 20f; Hero.Heal(20f); } });
-        }
+        Reward r = RewardPool.Roll(Tier.Weapon, Tier.Weapon, Hero);
+        if (r is WeaponReward) EarnedWeapon = r.title;
+        if (r != null) ShowReward(r, lastStage ? GState.Win : GState.Playing, true);     // boss: keep the OK screen
+        else if (lastStage) SetState(GState.Win);        // nothing left to give
 
-        string title = lastStage ? "STAGE CLEARED  -  CHOOSE A SECONDARY WEAPON" : "STAGE " + Stage + " CLEARED  -  CHOOSE A REWARD";
-        string sub = opts.Count > 0 && opts[0].title == "Full Heal"
-            ? "Stage " + (Stage + 1) + " is next."
-            : "Switch weapons with " + HeroController.PrevWeapon.Keys() + " / " + HeroController.NextWeapon.Keys() + ". It starts with its default action and keeps your elements.";
-        OfferReward(title, sub, opts, lastStage ? GState.Win : GState.Playing);
         if (!lastStage)
         {
-            if (State == GState.Reward) advanceAfterReward = true;     // start the next stage once the reward is picked
-            else NextStage();                                          // (nothing to pick)
+            if (State == GState.Reward) advanceAfterReward = true;     // start the next stage once the reward is closed
+            else NextStage();                                          // (nothing to show)
         }
     }
 
