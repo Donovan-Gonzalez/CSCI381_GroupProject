@@ -1,5 +1,5 @@
 // Reward tiers, weakest first. Chests roll a range (e.g. Heal..Buff), so keep them in order.
-public enum Tier { Heal = 1, Buff, Function, Element, Weapon }
+public enum Tier { Heal = 1, Buff, Function, Balance, Element, Weapon }
 
 // One thing the player can receive. Each kind of reward is a small subclass.
 public abstract class Reward

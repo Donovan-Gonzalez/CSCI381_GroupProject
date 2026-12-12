@@ -1,30 +1,13 @@
+using System.Collections.Generic;
 using UnityEngine;
 
-// A ring is a buff you wear (Buff tier). You can wear HeroController.RingSlots rings at once.
-// Getting one asks Accept / Refuse; if every slot is full, you pick a worn ring to take off (RoomDirector.RingPick).
-public abstract class Ring : Reward
+// A ring is a buff you wear (Buff tier). You can wear hero.RingSlots rings at once (set per class in CombatData).
+// Slots, Accept / Refuse and swapping are shared with balance items (Wearable.cs).
+public abstract class Ring : Wearable
 {
     protected Ring() { tier = Tier.Buff; }
-
-    public override bool AskFirst => true;
-
-    // puts the ring on (RoomDirector only calls this when there is a free slot)
-    public override void Give(HeroController hero)
-    {
-        hero.Rings.Add(this);
-        OnEquip(hero);
-    }
-
-    // takes off the ring in this slot
-    public static void TakeOff(HeroController hero, int slot)
-    {
-        Ring r = hero.Rings[slot];
-        hero.Rings.RemoveAt(slot);
-        r.OnUnequip(hero);
-    }
-
-    protected abstract void OnEquip(HeroController hero);
-    protected abstract void OnUnequip(HeroController hero);
+    public override List<Wearable> Worn(HeroController hero) { return hero.Rings; }
+    public override int SlotCount(HeroController hero) { return hero.RingSlots; }
 }
 
 public class VitalityRing : Ring
@@ -33,7 +16,7 @@ public class VitalityRing : Ring
     public VitalityRing(float amount)
     {
         this.amount = amount;
-        title = "Ring of Vitality"; desc = "+" + amount + " max health.";
+        color = new Color(0.95f, 0.35f, 0.35f); pic = "ring_vitality"; title = "Ring of Vitality"; desc = "+" + amount + " max health.";
     }
     protected override void OnEquip(HeroController hero) { hero.maxHp += amount; hero.Heal(amount); }
     protected override void OnUnequip(HeroController hero) { hero.maxHp -= amount; hero.hp = Mathf.Min(hero.hp, hero.maxHp); }
@@ -45,11 +28,11 @@ public class SwiftnessRing : Ring
     public SwiftnessRing(float percent)
     {
         this.percent = percent;
-        title = "Ring of Swiftness"; desc = "+" + percent + "% move speed.";
+        color = new Color(0.4f, 0.95f, 0.7f); pic = "ring_swiftness"; title = "Ring of Swiftness"; desc = "+" + percent + "% move speed.";
     }
-    // multiply / divide, so it undoes cleanly whatever order rings come off in
-    protected override void OnEquip(HeroController hero) { hero.moveSpeed *= 1f + percent / 100f; }
-    protected override void OnUnequip(HeroController hero) { hero.moveSpeed /= 1f + percent / 100f; }
+    // adds into the shared speed bonus (all speed % add up, then apply once)
+    protected override void OnEquip(HeroController hero) { hero.speedBonus += percent / 100f; }
+    protected override void OnUnequip(HeroController hero) { hero.speedBonus -= percent / 100f; }
 }
 
 public class LifeStealRing : Ring
@@ -58,7 +41,7 @@ public class LifeStealRing : Ring
     public LifeStealRing(float percent)
     {
         this.percent = percent;
-        title = "Ring of Life Steal"; desc = "Heal " + percent + "% of the damage you deal.";
+        color = new Color(0.8f, 0.3f, 0.65f); pic = "ring_lifesteal"; title = "Ring of Life Steal"; desc = "Heal " + percent + "% of the damage you deal.";
     }
     protected override void OnEquip(HeroController hero) { hero.lifeSteal += percent / 100f; }
     protected override void OnUnequip(HeroController hero) { hero.lifeSteal -= percent / 100f; }
@@ -70,7 +53,7 @@ public class SharpnessRing : Ring
     public SharpnessRing(float percent)
     {
         this.percent = percent;
-        title = "Ring of Sharpness"; desc = "+" + percent + "% damage.";
+        color = new Color(0.8f, 0.85f, 1f); pic = "ring_sharpness"; title = "Ring of Sharpness"; desc = "+" + percent + "% damage.";
     }
     protected override void OnEquip(HeroController hero) { hero.damageMul += percent / 100f; }
     protected override void OnUnequip(HeroController hero) { hero.damageMul -= percent / 100f; }

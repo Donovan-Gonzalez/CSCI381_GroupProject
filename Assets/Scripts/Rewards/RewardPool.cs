@@ -10,6 +10,7 @@ public static class RewardPool
         { Tier.Heal, 70 },
         { Tier.Buff, 30 },
         { Tier.Function, 60 },
+        { Tier.Balance, 60 },      // side-room chests roll Balance or Element: balance is more common
         { Tier.Element, 40 },
         { Tier.Weapon, 100 },
     };
@@ -25,6 +26,11 @@ public static class RewardPool
             new SharpnessRing(20f),
             new SwiftnessRing(20f),
             new LifeStealRing(3f),
+            new ThornsChestplate(),         // balance items (BalanceItems.cs)
+            new HeavyWeapons(),
+            new DemonicPact(),
+            new LuckySocks(),
+            new BombItem(),                 // single-use items (Items.cs), from Buff chests
         };
         // Function: every learnable action of every weapon (action 0 is the default, so start at 1)
         for (int w = 0; w < CombatData.Weapons.Length; w++)
@@ -39,9 +45,16 @@ public static class RewardPool
         return list;
     }
 
-    // one reward from tiers minTier..maxTier, or null if there is nothing left to give
-    public static Reward Roll(Tier minTier, Tier maxTier, HeroController hero)
+    // one reward from tiers minTier..maxTier, or null if there is nothing left to give.
+    // perItem = true: skip the tier weights, every reward in the range is equally likely (by its own weight)
+    public static Reward Roll(Tier minTier, Tier maxTier, HeroController hero, bool perItem = false)
     {
+        if (perItem)
+        {
+            List<Reward> any = new List<Reward>();
+            for (Tier t = minTier; t <= maxTier; t++) any.AddRange(Options(t, hero));
+            return any.Count > 0 ? Pick(any, r => r.weight) : null;
+        }
         List<Tier> tiers = new List<Tier>();
         for (Tier t = minTier; t <= maxTier; t++)
             if (Options(t, hero).Count > 0) tiers.Add(t);

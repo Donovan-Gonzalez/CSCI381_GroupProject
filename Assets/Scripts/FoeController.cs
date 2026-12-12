@@ -1281,9 +1281,21 @@ public class FoeController : MonoBehaviour
     {
         if (contactCd <= 0f && dist < radius + 0.55f)
         {
-            hero.Hit(dmg, pos, this);
+            MeleeHit(dmg, pos);
             contactCd = cooldown;
         }
+    }
+
+    // a melee hit on the hero; the Thorns Chestplate sends part of the health lost back
+    void MeleeHit(float dmg, Vector2 pos)
+    {
+        float before = hero.hp;
+        hero.Hit(dmg, pos, this);
+        float taken = before - hero.hp;
+        if (taken <= 0f || hero.thorns <= 0f || dead) return;
+        float back = taken * hero.thorns;
+        HudView.Float(transform.position + Vector3.up * (radius + 0.4f), Mathf.Max(1, Mathf.RoundToInt(back)).ToString(), new Color(0.55f, 0.75f, 0.35f));
+        ApplyDamage(back);
     }
 
     void Ring(int n) { Ring(n, transform.position, new Color(1f, 0.4f, 0.25f)); }
@@ -1535,7 +1547,7 @@ public class FoeController : MonoBehaviour
         airborne = false;
         bodyCol.isTrigger = false;
         ExtraFx.Play("slam", slamTo, Vector2.one * WcSlamRadius * 2f, 0f, 19, false);
-        if (hero != null && Vector2.Distance(hero.transform.position, slamTo) < WcSlamRadius + 0.3f) hero.Hit(WcSlamDmg, slamTo, this);
+        if (hero != null && Vector2.Distance(hero.transform.position, slamTo) < WcSlamRadius + 0.3f) MeleeHit(WcSlamDmg, slamTo);
         if (phase >= 2) Ring(WcShards, slamTo, RockColor);
         EndMove();
     }

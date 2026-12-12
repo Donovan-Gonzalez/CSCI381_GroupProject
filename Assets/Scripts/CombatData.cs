@@ -100,6 +100,8 @@ public class CharacterDef
     public Color color;
     public int[] weapons;           // the class's weapons (index into CombatData.Weapons); pick 1 at the start
     public HeroAbility ability;
+    public int ringSlots = 3;       // how many rings this class can wear at once
+    public int balanceSlots = 3;    // how many balance items this class can hold
 }
 
 public static class CombatData

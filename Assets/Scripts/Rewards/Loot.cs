@@ -9,22 +9,24 @@ public abstract class Loot : MonoBehaviour
     static readonly List<Loot> live = new List<Loot>(); // every loot in the world (so a new stage can clear them)
 
     // ---- enemy drop table: chance (0-1) and what to spawn. Add a line to add a new drop. ----
-    // one drop: a random chance per kill, optionally counted in blocks of kills with a guaranteed minimum and a cap
+    // a chance is a lower bound: 0.1 = at least 1 drop in every 10 kills (0.2 = at least 1 in every 5).
+    // Each kill also rolls the chance, so a block can give more, up to max (0 = no cap).
+    // Lucky Socks (hero.dropBonus) raise every chance, which shortens the block and raises the roll.
     class DropEntry     // (a class, not a struct, so the counters stick)
     {
-        public float chance;                    // random chance per kill
+        public float chance;
+        public int max;                         // most drops per block (0 = no cap)
         public System.Action<Vector2> spawn;
-        public int window;                      // 0 = plain chance; N = counted in blocks of N kills
-        public int min, max;                    // per block: at least min (forced near the end), at most max
-        int kills, dropped;
+        int window, kills, dropped;
 
-        public bool Check()
+        public bool Check(float luck)
         {
-            bool drop = Random.value < chance;
-            if (window <= 0) return drop;
+            float c = chance * luck;
+            if (kills == 0) window = Mathf.Max(1, Mathf.RoundToInt(1f / c));     // new block: its length from the current chance
             kills++;
-            if (dropped >= max) drop = false;                       // already hit the cap this block
-            else if (min - dropped > window - kills) drop = true;   // last chance to meet the guarantee
+            bool drop = Random.value < c;
+            if (max > 0 && dropped >= max) drop = false;            // hit the cap this block
+            else if (dropped == 0 && kills >= window) drop = true;  // last kill of the block: meet the guarantee
             if (drop) dropped++;
             if (kills >= window) { kills = 0; dropped = 0; }        // next block
             return drop;
@@ -32,29 +34,30 @@ public abstract class Loot : MonoBehaviour
     }
     static readonly DropEntry[] EnemyDrops =
     {
-        new DropEntry { chance = 0.10f, spawn = p => HealthOrb.Spawn(p, 10f) },                       // about 1 in 10
-        new DropEntry { chance = 0.05f, window = 20, min = 1, max = 2,
-                        spawn = p => Chest.Spawn(p, Tier.Buff, Tier.Buff) },                           // ring chest: 1-2 per 20 kills
+        new DropEntry { chance = 0.10f, spawn = p => HealthOrb.Spawn(p, 10f) },                        // at least 1 per 10 kills, no cap
+        new DropEntry { chance = 0.05f, max = 2, spawn = p => Chest.Spawn(p, Tier.Buff, Tier.Buff) },  // ring chest: 1-2 per 20 kills
     };
 
     // strong enemies roll these too (on top of EnemyDrops): weapon functions come from them
     static readonly FoeType[] StrongFoes = { FoeType.Shielder, FoeType.Necromancer, FoeType.Warchief, FoeType.Charger };
     static readonly DropEntry[] StrongDrops =
     {
-        new DropEntry { chance = 0.25f, spawn = p => Chest.Spawn(p, Tier.Function, Tier.Function) },
+        new DropEntry { chance = 0.25f, max = 2, spawn = p => Chest.Spawn(p, Tier.Function, Tier.Function) },   // function chest: 1-2 per 4 strong kills
     };
 
-    // an enemy of this type died at pos: roll every entry on its own (one enemy can drop more than one thing)
+    // an enemy of this type died at pos: check every entry on its own (one enemy can drop more than one thing)
     public static void Drop(Vector2 pos, FoeType type)
     {
-        Roll(EnemyDrops, pos);
-        if (System.Array.IndexOf(StrongFoes, type) >= 0) Roll(StrongDrops, pos);
+        HeroController hero = RoomDirector.Instance != null ? RoomDirector.Instance.Hero : null;
+        float luck = 1f + (hero != null ? hero.dropBonus : 0f);
+        Roll(EnemyDrops, pos, luck);
+        if (System.Array.IndexOf(StrongFoes, type) >= 0) Roll(StrongDrops, pos, luck);
     }
 
-    static void Roll(DropEntry[] table, Vector2 pos)
+    static void Roll(DropEntry[] table, Vector2 pos, float luck)
     {
         foreach (DropEntry d in table)
-            if (d.Check()) d.spawn(pos + Random.insideUnitCircle * 0.4f);
+            if (d.Check(luck)) d.spawn(pos + Random.insideUnitCircle * 0.4f);
     }
 
     // removes every loot in the world (new stage / new run)

@@ -25,6 +25,8 @@ public class RoomDirector : MonoBehaviour
     public static readonly InputAction Choice3 = KeyBinds.Lease("Choice3", "<Keyboard>/3").In(StartKeys, WeaponPickKeys, RewardKeys);      // hero / weapon / reward 3
     public static readonly InputAction MenuNext = KeyBinds.Lease("MenuNext", "<Keyboard>/rightArrow", "<Keyboard>/d").In(StartKeys, WeaponPickKeys, RewardKeys);
     public static readonly InputAction MenuPrev = KeyBinds.Lease("MenuPrev", "<Keyboard>/leftArrow", "<Keyboard>/a").In(StartKeys, WeaponPickKeys, RewardKeys);
+    public static readonly InputAction MenuUp = KeyBinds.Lease("MenuUp", "<Keyboard>/upArrow", "<Keyboard>/w").In(RewardKeys);        // balance column pick (a vertical list)
+    public static readonly InputAction MenuDown = KeyBinds.Lease("MenuDown", "<Keyboard>/downArrow", "<Keyboard>/s").In(RewardKeys);
     public static readonly InputAction Confirm = KeyBinds.Lease("Confirm", "<Keyboard>/enter", "<Keyboard>/space").In(StartKeys, WeaponPickKeys);
     // feedback #1: Space confirms too. The hero ignores Space on the frame the screen closes (ResumeFrame),
     // and the screen ignores confirms for a moment after it opens, so a Space held in combat can't pick by accident.
@@ -95,10 +97,10 @@ public class RoomDirector : MonoBehaviour
     const float RewardConfirmDelay = 0.35f;
     public static int ResumeFrame { get; private set; } = -1;   // frame a reward screen closed: the ability key is ignored on it
     bool rewardPending;     // a room reward is about to show: keep the door shut until it's picked
-    // ring pick: you accepted a ring with every slot full -> pick a worn ring to take off (the reward card stays up)
-    public bool RingPick { get; private set; }
-    public int RingSel { get; private set; }
-    Ring pendingRing;
+    // slot pick: you accepted a ring / balance item with every slot full -> pick a worn one to take off (the reward card stays up)
+    public bool SlotPick { get; private set; }
+    public int SlotSel { get; private set; }
+    public Wearable Pending { get; private set; }     // the ring / balance item waiting for a slot
 
     // keybinds menu (GState.Keybinds: opened from Title or Paused, Esc goes back)
     GState keybindsReturn;                           // the screen the menu was opened from
@@ -531,7 +533,7 @@ public class RoomDirector : MonoBehaviour
 
             case GState.Reward:
                 {
-                    if (RingPick) { UpdateRingPick(); break; }
+                    if (SlotPick) { UpdateSlotPick(); break; }
                     int n = RewardOptions.Count;
                     if (n == 0) { CloseReward(); break; }
                     if (Choice1.WasPressedThisFrame()) RewardSel = 0;
@@ -543,7 +545,7 @@ public class RoomDirector : MonoBehaviour
                     {
                         RewardOption o = RewardOptions[RewardSel];
                         if (o.apply != null) o.apply();
-                        if (RingPick) break;                    // accepted a ring with every slot full: pick one to take off first
+                        if (SlotPick) break;                    // accepted a ring with every slot full: pick one to take off first
                         ResumeFrame = Time.frameCount;          // this Space press must not also fire the ability
                         CloseReward();
                     }
@@ -625,8 +627,8 @@ public class RoomDirector : MonoBehaviour
     {
         CancelInvoke();         // drop any reward / win that was still scheduled
         rewardPending = false;
-        RingPick = false;
-        pendingRing = null;
+        SlotPick = false;
+        Pending = null;
         foreach (FoeController f in FindObjectsByType<FoeController>()) Destroy(f.gameObject);
         foreach (BoltProjectile b in FindObjectsByType<BoltProjectile>()) Destroy(b.gameObject);
         foreach (AreaStrike a in FindObjectsByType<AreaStrike>()) Destroy(a.gameObject);
@@ -971,7 +973,7 @@ public class RoomDirector : MonoBehaviour
         {
             SetDoor(true);                               // room cleared -> unlock the door
             HudView.Float(Hero.transform.position + Vector3.up * 1.6f, "DOOR UNLOCKED", new Color(0.5f, 1f, 0.6f));
-            if (Rooms[RoomIndex].side) Chest.Spawn(foe.transform.position, Tier.Element, Tier.Element);     // side room: the last enemy drops an element chest
+            if (Rooms[RoomIndex].side) Chest.Spawn(foe.transform.position, Tier.Balance, Tier.Element, true);     // side room: a balance or element chest, every item equally likely
         }
     }
 
@@ -997,16 +999,17 @@ public class RoomDirector : MonoBehaviour
 
     // one reward (chest / boss): Heal is given quietly; anything else opens the reward screen to tell the player.
     // Rewards with AskFirst (weapon functions) show Apply / Skip; the rest are given right away and show OK.
-    public void ShowReward(Reward r, GState after = GState.Playing)
+    // alwaysScreen = true (boss): even a reward with no choice stops on an OK screen, so the player isn't thrown into the next stage
+    public void ShowReward(Reward r, GState after = GState.Playing, bool alwaysScreen = false)
     {
         if (r.tier == Tier.Heal) { r.Give(Hero); return; }
         List<RewardOption> opts = new List<RewardOption>();
-        if (r is Ring ring && Hero.Rings.Count >= HeroController.RingSlots)     // rings full: Accept (then pick one to take off) / Refuse
+        if (r is Wearable w && (w.SlotsFull(Hero) || w is BalanceItem))     // balance items always ask; rings only when full (then pick one to take off)
         {
-            opts.Add(new RewardOption { title = "Accept", desc = r.desc, apply = () => AcceptRing(ring), icon = r.icon });
-            opts.Add(new RewardOption { title = "Refuse", desc = "Leave the ring.", apply = null, icon = r.icon });
+            opts.Add(new RewardOption { title = "Accept", desc = r.desc, apply = () => AcceptWear(w), icon = r.icon });
+            opts.Add(new RewardOption { title = "Refuse", desc = "Leave it.", apply = null, icon = r.icon });
         }
-        else if (r.AskFirst && !(r is Ring))     // (a ring with a free slot is just put on, below)
+        else if (r.AskFirst && !(r is Wearable))     // (a ring / balance item with a free slot is just put on, below)
         {
             opts.Add(new RewardOption { title = "Apply", desc = r.desc, apply = () => r.Give(Hero), icon = r.icon });
             opts.Add(new RewardOption { title = "Skip", desc = "Keep what you have.", apply = null, icon = r.icon });
@@ -1019,51 +1022,51 @@ public class RoomDirector : MonoBehaviour
         OfferReward("REWARD  -  " + r.title.ToUpper(), r.tier + " reward", opts, after);
     }
 
-    // ---- rings ----
-    // Accept on a ring: put it on, or (every slot full) start the ring pick
-    void AcceptRing(Ring ring)
+    // ---- rings / balance items: picking a slot ----
+    // Accept: put it on, or (every slot full) start the slot pick
+    void AcceptWear(Wearable w)
     {
-        if (Hero.Rings.Count < HeroController.RingSlots) { ring.Give(Hero); return; }
-        pendingRing = ring;
-        RingPick = true;
-        RingSel = 0;
-        rewardOpenedAt = Time.unscaledTime;     // so the same key press can't also pick a ring
+        if (!w.SlotsFull(Hero)) { w.Give(Hero); return; }
+        Pending = w;
+        SlotPick = true;
+        SlotSel = 0;
+        rewardOpenedAt = Time.unscaledTime;     // so the same key press can't also pick a slot
     }
 
-    void UpdateRingPick()
+    void UpdateSlotPick()
     {
-        int n = Hero.Rings.Count;
-        if (MenuNext.WasPressedThisFrame()) RingSel = (RingSel + 1) % n;
-        if (MenuPrev.WasPressedThisFrame()) RingSel = (RingSel + n - 1) % n;
-        if (Choice1.WasPressedThisFrame()) RingSel = 0;
-        if (Choice2.WasPressedThisFrame() && n > 1) RingSel = 1;
-        if (Choice3.WasPressedThisFrame() && n > 2) RingSel = 2;
-        if (Back.WasPressedThisFrame()) { BackFromRingPick(); return; }
-        if (ConfirmReward.WasPressedThisFrame() && Time.unscaledTime - rewardOpenedAt >= RewardConfirmDelay) SwapRing(RingSel);
+        int n = Pending.Worn(Hero).Count;
+        bool column = Pending is BalanceItem;       // balance slots are a column: up / down; rings are a row: left / right
+        if ((column ? MenuDown : MenuNext).WasPressedThisFrame()) SlotSel = (SlotSel + 1) % n;
+        if ((column ? MenuUp : MenuPrev).WasPressedThisFrame()) SlotSel = (SlotSel + n - 1) % n;
+        if (Choice1.WasPressedThisFrame()) SlotSel = 0;
+        if (Choice2.WasPressedThisFrame() && n > 1) SlotSel = 1;
+        if (Choice3.WasPressedThisFrame() && n > 2) SlotSel = 2;
+        if (Back.WasPressedThisFrame()) { BackFromSlotPick(); return; }
+        if (ConfirmReward.WasPressedThisFrame() && Time.unscaledTime - rewardOpenedAt >= RewardConfirmDelay) SwapSlot(SlotSel);
     }
 
-    // mouse over a ring (HudView)
-    public void HoverRing(int slot)
+    // mouse over a slot (HudView)
+    public void HoverSlot(int slot)
     {
-        if (RingPick && slot >= 0 && slot < Hero.Rings.Count) RingSel = slot;
+        if (SlotPick && slot >= 0 && slot < Pending.Worn(Hero).Count) SlotSel = slot;
     }
 
     // back to Accept / Refuse
-    public void BackFromRingPick()
+    public void BackFromSlotPick()
     {
-        RingPick = false;
-        pendingRing = null;
+        SlotPick = false;
+        Pending = null;
         rewardOpenedAt = Time.unscaledTime;
     }
 
-    // take off the ring in this slot, put the new one on, close the reward screen (keys or a click in HudView)
-    public void SwapRing(int slot)
+    // take off the one in this slot, put the new one on, close the reward screen (keys or a click in HudView)
+    public void SwapSlot(int slot)
     {
-        if (!RingPick || slot < 0 || slot >= Hero.Rings.Count) return;
-        Ring.TakeOff(Hero, slot);
-        pendingRing.Give(Hero);
-        RingPick = false;
-        pendingRing = null;
+        if (!SlotPick || slot < 0 || slot >= Pending.Worn(Hero).Count) return;
+        Pending.Replace(Hero, slot);      // the new one goes in the same slot
+        SlotPick = false;
+        Pending = null;
         ResumeFrame = Time.frameCount;
         CloseReward();
     }
@@ -1144,7 +1147,7 @@ public class RoomDirector : MonoBehaviour
 
         Reward r = RewardPool.Roll(Tier.Weapon, Tier.Weapon, Hero);
         if (r is WeaponReward) EarnedWeapon = r.title;
-        if (r != null) ShowReward(r, lastStage ? GState.Win : GState.Playing);
+        if (r != null) ShowReward(r, lastStage ? GState.Win : GState.Playing, true);     // boss: keep the OK screen
         else if (lastStage) SetState(GState.Win);        // nothing left to give
 
         if (!lastStage)
