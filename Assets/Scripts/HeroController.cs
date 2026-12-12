@@ -74,6 +74,7 @@ public class HeroController : MonoBehaviour
     public float BlinkCooldown { get; private set; }
     public const float BlinkCd = 3f;
     const float BlinkDist = 3.5f;
+    const float HeroRadius = 0.4f;      // the hero's body collider
     public Vector2 Face { get; private set; }
     public FoeController Target { get; private set; }
     public Vector2 Velocity { get { return rb != null ? rb.linearVelocity : Vector2.zero; } }
@@ -198,7 +199,7 @@ public class HeroController : MonoBehaviour
         rb.collisionDetectionMode = CollisionDetectionMode2D.Continuous;
 
         CircleCollider2D col = gameObject.AddComponent<CircleCollider2D>();
-        col.radius = 0.4f;
+        col.radius = HeroRadius;
 
         int tileId = heroName == "Ember" ? SpriteFactory.TileEmber
                    : heroName == "Sorcerer" ? SpriteFactory.TileSorcerer : SpriteFactory.TileVanguard;
@@ -537,15 +538,14 @@ public class HeroController : MonoBehaviour
         }
         else if (ability == HeroAbility.Blink)
         {
-            // teleport a short way (through enemies), staying inside the room
+            // teleport a short way (through enemies). Walls, pillars and locked doors stop it; an open door's
+            // blocker is switched off, so the hero can blink through an open doorway into the corridor.
             if (BlinkCooldown > 0f) return;
             Vector2 from = transform.position;
             Vector2 d = move.sqrMagnitude > 0.01f ? move.normalized : Face;
-            Vector2 to = from + d * BlinkDist;
-            Vector2 c = RoomDirector.Center;
-            float hx = RoomDirector.RoomW / 2f - 0.5f, hy = RoomDirector.RoomH / 2f - 0.5f;
-            to.x = Mathf.Clamp(to.x, c.x - hx, c.x + hx);
-            to.y = Mathf.Clamp(to.y, c.y - hy, c.y + hy);
+            float go = BlinkTravel(from, d);
+            Vector2 to = from + d * go;
+            if (go < 0.3f || InsideWall(to, HeroRadius - 0.1f)) return;     // blocked, or nowhere safe to land: no blink, no cooldown
             rb.position = to;
             transform.position = to;
             invuln = Mathf.Max(invuln, 0.25f);
@@ -1643,14 +1643,18 @@ public class HeroController : MonoBehaviour
         {
             FoeController t = near[Random.Range(0, near.Count)];
             Vector2 op = orb.transform.position;
-            Vector2 launch = op - pos, toT = (Vector2)t.transform.position - op;
+            Vector2 toT = (Vector2)t.transform.position - op;
+            Vector2 launch = SprayDir(op - pos, toT);
             // feedback: with the hero against a wall, orbs on the wall side flew straight into it.
             // An orb inside a wall, or with a wall right in front, heads straight for its target instead;
             // if even that way is blocked, it leaves from the hero.
             if (InsideWall(op, f.radius) || WallAhead(op, launch, f.radius, 1.6f))
             {
-                launch = toT;
-                if (InsideWall(op, f.radius) || WallAhead(op, toT, f.radius, Mathf.Min(toT.magnitude, 1.6f)))
+                // an orb circling inside the wall slides back out on the hero's side, so it leaves from about where
+                // you saw it (it used to jump into the hero, which looked like it vanished)
+                if (InsideWall(op, f.radius)) op = OutOfWall(op, f.radius, pos);
+                launch = (Vector2)t.transform.position - op;
+                if (InsideWall(op, f.radius) || WallAhead(op, launch, f.radius, Mathf.Min(launch.magnitude, 1.6f)))
                 {
                     launch = (Vector2)t.transform.position - pos;
                     op = pos + launch.normalized * 0.3f;
@@ -1716,6 +1720,76 @@ public class HeroController : MonoBehaviour
             if (c != null && !c.isTrigger && c.GetComponent<FoeController>() == null && c.GetComponent<HeroController>() == null) return true;
         return false;
     }
+    // p (a shot of radius r) is inside a wall: move it out of each wall box it overlaps, onto the face the hero is
+    // standing on (walls and doors are axis-aligned boxes). Still stuck after that (a pillar, a corner): p unchanged.
+    static Vector2 OutOfWall(Vector2 p, float r, Vector2 hero)
+    {
+        float m = r + 0.08f;
+        for (int pass = 0; pass < 3; pass++)
+        {
+            bool moved = false;
+            foreach (Collider2D c in Physics2D.OverlapCircleAll(p, r + 0.05f))
+            {
+                if (c == null || c.isTrigger || c.GetComponent<FoeController>() != null || c.GetComponent<HeroController>() != null) continue;
+                if (!(c is BoxCollider2D)) return p;
+                Bounds b = c.bounds;
+                if (hero.x < b.min.x) p.x = b.min.x - m;
+                else if (hero.x > b.max.x) p.x = b.max.x + m;
+                else if (hero.y < b.min.y) p.y = b.min.y - m;
+                else if (hero.y > b.max.y) p.y = b.max.y + m;
+                else return p;
+                moved = true;
+            }
+            if (!moved) break;
+        }
+        return p;
+    }
+
+    // A homing orb sprayed outward turns only so fast: with its target behind it, it first flew 2-3 units the
+    // wrong way (straight behind: it never turned at all) and died on a wall further off than the 1.6 wall check.
+    // Such an orb leaves sideways instead (the side its target is on), so it curves around within about 1.3.
+    static Vector2 SprayDir(Vector2 outward, Vector2 toTarget)
+    {
+        if (outward.sqrMagnitude < 0.0001f || toTarget.sqrMagnitude < 0.0001f) return toTarget.sqrMagnitude > 0.0001f ? toTarget : outward;
+        Vector2 o = outward.normalized, tt = toTarget.normalized;
+        if (Vector2.Dot(o, tt) >= 0f) return outward;                  // target ahead or to the side: spray as usual
+        Vector2 side = o - Vector2.Dot(o, tt) * tt;                       // the part of the outward push across the target line
+        if (side.sqrMagnitude < 0.0001f) side = Vector2.Perpendicular(tt);
+        return side.normalized * outward.magnitude;
+    }
+
+    // the attrs without the five elements (Soul Burst flames hit as plain soul damage)
+    static List<Attr> NoElements(List<Attr> attrs)
+    {
+        List<Attr> l = new List<Attr>();
+        if (attrs == null) return l;
+        foreach (Attr a in attrs)
+            if (a != Attr.Fire && a != Attr.Frozen && a != Attr.Shock && a != Attr.Poison && a != Attr.Void) l.Add(a);
+        return l;
+    }
+
+    // how far a blink can go from p along dir before the hero's body would hit something solid
+    // (wall, pillar, locked door - not enemies, not the hero, not triggers); stops a little short of it
+    static float BlinkTravel(Vector2 p, Vector2 dir)
+    {
+        float stop = BlinkDist;
+        RaycastHit2D[] hits = Physics2D.CircleCastAll(p, HeroRadius, dir, BlinkDist);
+        foreach (RaycastHit2D h in hits)
+        {
+            Collider2D c = h.collider;
+            if (c == null || c.isTrigger || c.GetComponent<FoeController>() != null || c.GetComponent<HeroController>() != null) continue;
+            if (h.distance <= 0f)
+            {
+                // already touching it: only a wall in front blocks (one beside or behind doesn't)
+                Vector2 toC = c.ClosestPoint(p) - p;
+                if (toC.sqrMagnitude > 0.0001f && Vector2.Dot(toC, dir) <= 0f) continue;
+                return 0f;
+            }
+            stop = Mathf.Min(stop, h.distance - 0.1f);
+        }
+        return Mathf.Max(0f, stop);
+    }
+
     // no element on it: show the pixfang art in its own colors (brighter than a tinted grey copy)
     static bool PlainArcane(FunctionDef f)
     {
@@ -1765,14 +1839,29 @@ public class HeroController : MonoBehaviour
 
         bool full = Souls >= MaxSouls;
         float dmg = full ? BurstFullDamage : BurstDamage;
-        FunctionDef f = Equipped.Resolve();        // the banner's element rides along
+        List<Attr> attrs = NoElements(Equipped.Resolve().attrs);     // the flames carry no element (fire, ice, shock, poison, void)
         Color col = full ? Color.Lerp(CombatData.SoulColor, Color.white, 0.35f) : CombatData.SoulColor;
         for (int i = 0; i < Souls; i++)
         {
             float a = Time.time * 1.4f + i * Mathf.PI * 2f / MaxSouls;
             Vector2 from = pos + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 1.25f;
-            BoltProjectile b = BoltProjectile.Create(from, from - pos, 10f, dmg, f.attrs, full ? 0.28f : 0.2f, true, col, 0, 0f, ShotLook.Orb);
-            b.SetHoming(near[i % near.Count]);
+            FoeController target = near[i % near.Count];
+            Vector2 launch = SprayDir(from - pos, (Vector2)target.transform.position - from);
+            float r = full ? 0.28f : 0.2f;
+            // next to a wall, flames on the wall side spawned inside it and vanished: those leave from
+            // right beside the hero and head straight for their target instead (same check as the barrage)
+            if (InsideWall(from, r) || WallAhead(from, launch, r, 1.6f))
+            {
+                if (InsideWall(from, r)) from = OutOfWall(from, r, pos);       // slide out of the wall on the hero's side
+                launch = (Vector2)target.transform.position - from;
+                if (InsideWall(from, r) || WallAhead(from, launch, r, Mathf.Min(launch.magnitude, 1.6f)))
+                {
+                    launch = (Vector2)target.transform.position - pos;
+                    from = pos + launch.normalized * 0.3f;
+                }
+            }
+            BoltProjectile b = BoltProjectile.Create(from, launch, 10f, dmg, attrs, r, true, col, 0, 0f, ShotLook.Orb);
+            b.SetHoming(target);
         }
         if (PixelFx.Play(Fx.MagicBurst, pos, 3.2f, new Color(col.r, col.g, col.b, 0.95f), 14f, 18) == null)
             FadeSprite.Spawn(pos, Vector2.one * 3f, new Color(col.r, col.g, col.b, 0.45f), 0.35f, SpriteFactory.Circle, 0f, true);
