@@ -4,7 +4,8 @@ using UnityEngine;
 public enum SoundCue
 {
     Swing, Arrow, Gunshot, Magic, Impact, Hurt, Defeat, Dodge, Blink,
-    Power, Charge, Crash, Blast, RoomClear, Reward, GameOver
+    Power, Charge, Crash, Blast, RoomClear, Reward, GameOver,
+    SwordSwing, AxeSwing, StaffCast, TomeCast
 }
 
 // Short 2D cues share one source and are limited per cue so swarms and volleys stay readable.

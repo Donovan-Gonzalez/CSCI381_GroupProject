@@ -1060,7 +1060,7 @@ public class HeroController : MonoBehaviour
     // ---------------- attacks ----------------
     void Attack(FunctionDef f, FoeController target)
     {
-        GameSfx.Play(AttackCue(f));
+        GameSfx.Play(AttackCue(f, Equipped.id));
         CountVoidHit(f);
         // special from an ability: Dash + a melee hit = Dash Slash
         if (ability == HeroAbility.Dash && f.IsMelee && SinceDash < 0.5f)
@@ -1286,15 +1286,21 @@ public class HeroController : MonoBehaviour
         }
     }
 
-    static SoundCue AttackCue(FunctionDef f)
+    static SoundCue AttackCue(FunctionDef f, int weaponId)
     {
+        switch (weaponId)
+        {
+            case CombatData.Bow: return SoundCue.Arrow;
+            case CombatData.Sword: return SoundCue.SwordSwing;
+            case CombatData.Axe: return SoundCue.AxeSwing;
+            case CombatData.Staff: return f.IsMelee ? SoundCue.Swing : SoundCue.StaffCast;
+            case CombatData.Tome: return SoundCue.TomeCast;
+        }
+
         if (f.kind == FnKind.Revolver) return SoundCue.Gunshot;
         if (f.kind == FnKind.Shockwave) return SoundCue.Crash;
-        if (f.IsMelee || f.kind == FnKind.Boomerang || f.kind == FnKind.Bomb ||
-            f.look == ShotLook.Crescent || f.look == ShotLook.Knife)
+        if (f.IsMelee || f.kind == FnKind.Bomb || f.look == ShotLook.Knife)
             return SoundCue.Swing;
-        if (f.kind == FnKind.Volley || f.kind == FnKind.Rain ||
-            (f.kind == FnKind.Projectile && f.look == ShotLook.Arrow)) return SoundCue.Arrow;
         return SoundCue.Magic;
     }
 
@@ -1528,7 +1534,7 @@ public class HeroController : MonoBehaviour
 
         if (Target != beamTarget)
         {
-            GameSfx.Play(SoundCue.Magic);
+            GameSfx.Play(SoundCue.StaffCast);
             beamTarget = Target; beamTime = 0f; frostT = 0f;
         }
         beamTime += dt;
@@ -1653,7 +1659,7 @@ public class HeroController : MonoBehaviour
             if (foe != null && !foe.IsDead && Vector2.Distance(pos, foe.transform.position) <= f.range + foe.radius) near.Add(foe);
         if (near.Count == 0) return;
 
-        GameSfx.Play(SoundCue.Magic);
+        GameSfx.Play(SoundCue.TomeCast);
         if (elemental && el == Attr.Shock)
         {
             // Shock: the orbs don't fly - they burst into a lightning storm around the hero, one bolt per orb
