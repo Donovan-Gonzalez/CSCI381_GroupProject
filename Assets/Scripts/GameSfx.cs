@@ -5,7 +5,13 @@ public enum SoundCue
 {
     Swing, Arrow, Gunshot, Magic, Impact, Hurt, Defeat, Dodge, Blink,
     Power, Charge, Crash, Blast, RoomClear, Reward, GameOver,
-    SwordSwing, AxeSwing, StaffCast, TomeCast
+    SwordSwing, AxeSwing, StaffCast, TomeCast,
+    BruteBash, ArcherShot, MageOrb, SkeletonSwipe, ChargerGore, ChargerRush, ChargerWall,
+    SlimeBump, MiniSlimeBump, ImpFireball, NecroSummon, NecroBolt, ShieldOrcBash,
+    GoblinFuse, GoblinThrow, GoblinExplosion,
+    WardenSwipe, WardenGather, WardenRing,
+    WarchiefSwipe, WarchiefRush, WarchiefWall, WarchiefSlam, WarchiefCry,
+    LichTouch, LichSpikes, LichRaise, LichGraveWarning, LichGraveBurst, LichPhaseBolts
 }
 
 // Short 2D cues share one source and are limited per cue so swarms and volleys stay readable.
