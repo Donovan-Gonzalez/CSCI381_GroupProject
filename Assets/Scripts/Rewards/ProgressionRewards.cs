@@ -5,7 +5,23 @@
 public class FunctionReward : Reward
 {
     readonly int weaponId, action;
+    public string pic;      // own picture on the reward screen (null = the weapon's icon)
     public int WeaponId { get { return weaponId; } }
+
+    // a function's own picture: Firearms Explode = bomb, Bomber = the radio he holds (null = use the weapon icon)
+    public static string FnPic(string weaponName, string fnName)
+    {
+        if (weaponName == "Firearms" && fnName == "Explode") return "bomb";
+        if (weaponName == "Firearms" && fnName == "Bomber") return "radio";
+        return null;
+    }
+
+    // the action the weapon uses right now (what Skip keeps), or null if you don't own it
+    public FunctionDef CurrentAction(HeroController hero)
+    {
+        int slot = Slot(hero);
+        return slot >= 0 ? hero.Weapons[slot].Resolve() : null;
+    }
 
     public FunctionReward(int weaponId, int action)
     {
@@ -15,6 +31,7 @@ public class FunctionReward : Reward
         FunctionDef f = wd.actions[action];
         tier = Tier.Function;
         icon = wd.name;         // show the weapon this function is for
+        pic = FnPic(wd.name, f.name);
         title = wd.name + ": " + f.name;
         desc = f.desc + "\n" + CombatData.StatLine(f);
     }
@@ -46,11 +63,14 @@ public class FunctionReward : Reward
 public class ElementReward : Reward
 {
     readonly int element;
+    public string pic;      // Resources/Pixel/Extra/pic_<pic>.bytes, same order as CombatData.ElementNames
+    static readonly string[] ElementPics = { "el_ignite", "el_chill", "el_shock", "el_venom", "el_blackhole" };
 
     public ElementReward(int element)
     {
         this.element = element;
         tier = Tier.Element;
+        pic = ElementPics[element];
         title = CombatData.ElementNames[element];
         desc = "Adds " + CombatData.ElementEffect[element];
     }

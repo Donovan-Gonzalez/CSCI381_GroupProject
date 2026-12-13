@@ -111,12 +111,41 @@ public class HudView : MonoBehaviour
 
     // draws a weapon icon with a dark plate behind it. Weapons with pixel art (staff, tome, banner, hammer, revolver)
     // use that; the others use their Kenney tile. Does nothing if neither exists.
-    void WeaponIcon(Rect r, string weaponName, Color tint)
+    bool WeaponIcon(Rect r, string weaponName, Color tint)
     {
         Sprite sp = PixelDraw.Icon(weaponName);                  // sword, axe, dagger, hammer
         if (sp == null) sp = PixelFx.WeaponIcon(weaponName);
         if (sp == null) sp = SpriteFactory.Tile(SpriteFactory.WeaponTile(weaponName));
         DrawIcon(r, sp, tint);
+        return sp != null;
+    }
+
+    // a picture from Resources/Pixel/Extra/pic_<name>.bytes on the same dark plate. false = no such picture.
+    bool PicIcon(Rect r, string pic, Color tint)
+    {
+        float rot, mul;
+        Sprite sp = string.IsNullOrEmpty(pic) ? null
+                  : pic == "radio" ? PixelDraw.Held("Firearms", FnKind.Bomber, out rot, out mul)     // "radio" = the picture in his hand (PixelDraw), not a pic_ file
+                  : EmberFx.Pic(pic);
+        if (sp == null) return false;
+        if (sp.texture.width > 64) sp.texture.filterMode = FilterMode.Bilinear;     // the big 512px pictures are drawn small: smooth (16/32px ones stay sharp)
+        DrawIcon(r, sp, tint);
+        return true;
+    }
+
+    // a weapon's icon, unless its current function has its own picture (Firearms: Explode shows the bomb, so a new player can see what changed)
+    bool FunctionIcon(Rect r, string weaponName, string fnName, Color tint)
+    {
+        return PicIcon(r, FunctionReward.FnPic(weaponName, fnName), tint) || WeaponIcon(r, weaponName, tint);
+    }
+
+    // height a wrapped label needs at this width
+    float TextHeight(string text, int size, bool bold, float width)
+    {
+        label.fontSize = size;
+        label.fontStyle = bold ? FontStyle.Bold : FontStyle.Normal;
+        label.wordWrap = true;
+        return label.CalcHeight(new GUIContent(text), width);
     }
 
     void DrawIcon(Rect r, Sprite sp, Color tint)
@@ -487,7 +516,7 @@ public class HudView : MonoBehaviour
         FunctionDef f = ow.Resolve();
         Color head = active ? Gold : Dim;
         Txt(new Rect(x, r.y + 8f, w, 18f), role + " · " + ow.Def.name, 13, head, TextAnchor.MiddleLeft, true, false);
-        WeaponIcon(new Rect(r.xMax - 46f, r.y + 6f, 34f, 34f), ow.Def.name, active ? Color.white : new Color(0.6f, 0.6f, 0.6f));
+        FunctionIcon(new Rect(r.xMax - 46f, r.y + 6f, 34f, 34f), ow.Def.name, f.name, active ? Color.white : new Color(0.6f, 0.6f, 0.6f));
         Txt(new Rect(x, r.y + 28f, w, 14f), "action:", 11, Dim, TextAnchor.MiddleLeft, false, false);
         Txt(new Rect(x, r.y + 42f, w + 6f, 24f), f.name, f.name.Length > 16 ? 15 : 17, active ? Color.white : Dim, TextAnchor.MiddleLeft, true, false);
         Txt(new Rect(x, r.y + 68f, w + 6f, 16f), CombatData.StatLine(f), 11, active ? Color.white : Dim, TextAnchor.MiddleLeft, true, false);
@@ -1048,26 +1077,45 @@ public class HudView : MonoBehaviour
     void DrawReward(RoomDirector rd)
     {
         Fill(new Rect(0f, 0f, vw, 720f), new Color(0f, 0f, 0f, 0.8f));
-        Txt(new Rect(0f, 110f, vw, 50f), rd.RewardTitle, 34, Gold, TextAnchor.MiddleCenter, true, false);
-        Txt(new Rect(0f, 162f, vw, 26f), rd.RewardSub, 17, Color.white, TextAnchor.MiddleCenter, false, false);
+        Txt(new Rect(0f, 84f, vw, 50f), rd.RewardTitle, 34, Gold, TextAnchor.MiddleCenter, true, false);
+        // (the label already has rich text on, so the word "drawback" can be red)
+        Txt(new Rect(0f, 136f, vw, 28f), rd.RewardSub.Replace("drawback", "<color=#ff5a5a><b>drawback</b></color>"), 19, Color.white, TextAnchor.MiddleCenter, false, false);
 
         int n = rd.RewardOptions.Count;
-        float cw = 320f, gap = 24f;
+        float gap = 24f;
+        float cw = Mathf.Min(400f, (vw - 80f - (n - 1) * gap) / n), ch = 262f, cy = 176f;
         float x0 = vw / 2f - (n * cw + (n - 1) * gap) / 2f;
+        const float iconS = 84f;                       // picture plate (32px art shows at 2x)
+        Color red = new Color(1f, 0.3f, 0.3f), redText = new Color(1f, 0.62f, 0.58f);
         for (int i = 0; i < n; i++)
         {
             RoomDirector.RewardOption o = rd.RewardOptions[i];
-            Rect r = new Rect(x0 + i * (cw + gap), 220f, cw, 190f);
+            Rect r = new Rect(x0 + i * (cw + gap), cy, cw, ch);
             bool sel = (i == rd.RewardSel);
             Box(r, new Color(0.11f, 0.12f, 0.17f), sel ? Gold : BoxLine, sel ? 3f : 1f, 10f);
-            Txt(new Rect(r.x + 14f, r.y + 8f, cw - 28f, 34f), "[" + ChoiceKey(i) + "]  " + o.title, 22, sel ? Gold : Color.white, TextAnchor.MiddleLeft, true, false);
-            WeaponIcon(new Rect(r.xMax - 54f, r.y + 4f, 40f, 40f), o.icon ?? o.title, Color.white);     // icon = the weapon the reward is for
-            Txt(new Rect(r.x + 14f, r.y + 50f, cw - 28f, 130f), o.desc, 14, Color.white, TextAnchor.UpperLeft, false, true);
+
+            // picture of what you get (its own picture, else the weapon it is for)
+            Color tint = o.dim ? new Color(0.5f, 0.5f, 0.55f) : Color.white;
+            Rect ir = new Rect(r.xMax - iconS - 12f, r.y + 12f, iconS, iconS);
+            bool hasIcon = PicIcon(ir, o.pic, tint) || (o.icon != null && WeaponIcon(ir, o.icon, tint));
+
+            Txt(new Rect(r.x + 14f, r.y + 14f, cw - 28f - (hasIcon ? iconS + 6f : 0f), 40f), "[" + ChoiceKey(i) + "]  " + o.title, 26, sel ? Gold : Color.white, TextAnchor.MiddleLeft, true, false);
+
+            float ty = r.y + (hasIcon ? 12f + iconS + 10f : 62f), tw = cw - 28f, avail = r.yMax - 12f - ty;
+            int size = 19;                              // big text, but shrinks for the very long descriptions
+            while (size > 13 && TextHeight(o.desc, size, false, tw) + (o.drawback != null ? 28f + TextHeight(o.drawback, size, false, tw) : 0f) > avail) size--;
+            float dh = TextHeight(o.desc, size, false, tw) + 2f;
+            Txt(new Rect(r.x + 14f, ty, tw, dh), o.desc, size, Color.white, TextAnchor.UpperLeft, false, true);
+            if (o.drawback != null)                     // balance items: the bad part in red
+            {
+                Txt(new Rect(r.x + 14f, ty + dh + 6f, tw, 20f), "DRAWBACK", Mathf.Min(size, 17), red, TextAnchor.UpperLeft, true, false);
+                Txt(new Rect(r.x + 14f, ty + dh + 26f, tw, TextHeight(o.drawback, size, false, tw) + 2f), o.drawback, size, redText, TextAnchor.UpperLeft, false, true);
+            }
         }
 
         string keys = n > 1 ? RoomDirector.Choice1.Keys() + " / " + RoomDirector.Choice2.Keys() + (n > 2 ? " / " + RoomDirector.Choice3.Keys() : "")
                              + " or " + RoomDirector.MenuPrev.Keys() + " / " + RoomDirector.MenuNext.Keys() + " to choose    |    " : "";
-        Txt(new Rect(0f, 440f, vw, 30f), keys + RoomDirector.ConfirmReward.Keys() + " to confirm", 20, Color.white, TextAnchor.MiddleCenter, true, false);
+        Txt(new Rect(0f, 442f, vw, 30f), keys + RoomDirector.ConfirmReward.Keys() + " to confirm", 20, Color.white, TextAnchor.MiddleCenter, true, false);
         if (rd.SlotPick) DrawRingPick(rd);
     }
 
