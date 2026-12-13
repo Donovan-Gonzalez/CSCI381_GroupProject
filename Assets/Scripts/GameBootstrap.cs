@@ -11,6 +11,7 @@ public class GameBootstrap : MonoBehaviour
             GameObject go = new GameObject("Main Camera");
             go.tag = "MainCamera";
             cam = go.AddComponent<Camera>();
+            if (FindAnyObjectByType<AudioListener>() == null) go.AddComponent<AudioListener>();
         }
 
         cam.orthographic = true;
@@ -21,6 +22,7 @@ public class GameBootstrap : MonoBehaviour
         cam.clearFlags = CameraClearFlags.SolidColor;
         cam.backgroundColor = new Color(0.04f, 0.04f, 0.06f);
 
+        gameObject.AddComponent<GameSfx>();
         gameObject.AddComponent<RoomDirector>();
         gameObject.AddComponent<HudView>();
     }

@@ -529,6 +529,7 @@ public class FoeController : MonoBehaviour
                             {
                                 windingUp = false;
                                 aimLine.enabled = false;
+                                GameSfx.Play(SoundCue.Arrow);
                                 BoltProjectile.Create(pos + lockedAim * (radius + 0.2f), lockedAim, 7f, 8f, null, 0.12f, false, new Color(0.5f, 0.9f, 0.5f), 0, 0f, ShotLook.Arrow).SetSource(this);
                                 shootT = 1.7f;
                                 if (Random.value < 0.4f) strafeDir = -strafeDir;
@@ -568,6 +569,7 @@ public class FoeController : MonoBehaviour
                         {
                             windingUp = false;
                             castRing.enabled = false;
+                            GameSfx.Play(SoundCue.Magic);
                             // near-perfect accuracy: lead the target
                             float orbSpeed = 8f;
                             Vector2 predicted = hpos + hero.Velocity * (dist / orbSpeed);
@@ -660,6 +662,7 @@ public class FoeController : MonoBehaviour
             windingUp = true;
             windupT = ChargeWindup;
             lockedAim = dir;
+            GameSfx.Play(SoundCue.Charge);
             aimLine.enabled = true;
             DrawAimLine(ChargeSpeed * ChargeDuration, 0f);
             return Vector2.zero;
@@ -886,6 +889,7 @@ public class FoeController : MonoBehaviour
             if (Vector2.Dot(lockedAim, collision.GetContact(i).normal) >= -0.05f) continue;
             CancelWindup();
             Stun(WallStun);
+            GameSfx.Play(SoundCue.Crash);
             rb.linearVelocity = Vector2.zero;
             return;
         }
@@ -1896,6 +1900,7 @@ public class FoeController : MonoBehaviour
 
         ShareLinkedDamage(final);
         if (ApplyDamage(final)) return;
+        if (final > 0f) GameSfx.Play(SoundCue.Impact);
         if (type == FoeType.Imp) ImpReact(attrs);
     }
 
@@ -1908,6 +1913,7 @@ public class FoeController : MonoBehaviour
         if (hp <= 0f)
         {
             dead = true;
+            GameSfx.Play(SoundCue.Defeat);
             if (hero != null) hero.OnFoeKilled(this);       // Soul Banner: souls + ice thralls
             PassCurse();
             PassLink();

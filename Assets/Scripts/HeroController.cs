@@ -533,6 +533,7 @@ public class HeroController : MonoBehaviour
             dashT = 0.14f;
             invuln = Mathf.Max(invuln, 0.22f);
             SinceDash = 0f;
+            GameSfx.Play(SoundCue.Dodge);
             if (!PixelFx.Play(Fx.Dust, transform.position, 1.1f, new Color(1f, 1f, 1f, 0.8f), 14f, 9))
                 FadeSprite.Spawn(transform.position, new Vector2(1f, 1f), new Color(heroColor.r, heroColor.g, heroColor.b, 0.5f), 0.25f, true);
         }
@@ -550,6 +551,7 @@ public class HeroController : MonoBehaviour
             transform.position = to;
             invuln = Mathf.Max(invuln, 0.25f);
             BlinkCooldown = BlinkCd;
+            GameSfx.Play(SoundCue.Blink);
             if (Equipped.Resolve().attrs.Contains(Attr.Void)) BlackHole.Spawn(from, 2f, 1.2f, 3.5f);   // Black Hole: catches whoever chased you
             Color bc = new Color(heroColor.r, heroColor.g, heroColor.b, 0.6f);
             Color bpx = new Color(heroColor.r, heroColor.g, heroColor.b, 0.95f);
@@ -570,9 +572,15 @@ public class HeroController : MonoBehaviour
         {
             if (RollCooldown > 0f || rollT > 0f) return;
             RollCooldown = RollCd;
-            if (VoidMark && Equipped.id == CombatData.Dagger) { VoidWarp(); return; }
+            if (VoidMark && Equipped.id == CombatData.Dagger)
+            {
+                GameSfx.Play(SoundCue.Blink);
+                VoidWarp();
+                return;
+            }
             rollDir = move.sqrMagnitude > 0.01f ? move.normalized : -Face;     // standing still: roll away from the target
             rollT = RollTime;
+            GameSfx.Play(SoundCue.Dodge);
             afterT = 0f;
             invuln = Mathf.Max(invuln, RollTime + 0.08f);
             if (!PixelFx.Play(Fx.Dust, transform.position, 1f, new Color(1f, 1f, 1f, 0.8f), 14f, 9))
@@ -989,6 +997,7 @@ public class HeroController : MonoBehaviour
         if (SurgeCooldown > 0f || SurgeLeft > 0f) return;
         SurgeLeft = 4f;
         SurgeCooldown = 12f;
+        GameSfx.Play(SoundCue.Power);
         HudView.Float(transform.position + Vector3.up * 0.9f, "RAPID FIRE!", new Color(1f, 0.75f, 0.2f));
     }
 
@@ -1051,6 +1060,7 @@ public class HeroController : MonoBehaviour
     // ---------------- attacks ----------------
     void Attack(FunctionDef f, FoeController target)
     {
+        GameSfx.Play(AttackCue(f));
         CountVoidHit(f);
         // special from an ability: Dash + a melee hit = Dash Slash
         if (ability == HeroAbility.Dash && f.IsMelee && SinceDash < 0.5f)
@@ -1274,6 +1284,18 @@ public class HeroController : MonoBehaviour
                     break;
                 }
         }
+    }
+
+    static SoundCue AttackCue(FunctionDef f)
+    {
+        if (f.kind == FnKind.Revolver) return SoundCue.Gunshot;
+        if (f.kind == FnKind.Shockwave) return SoundCue.Crash;
+        if (f.IsMelee || f.kind == FnKind.Boomerang || f.kind == FnKind.Bomb ||
+            f.look == ShotLook.Crescent || f.look == ShotLook.Knife)
+            return SoundCue.Swing;
+        if (f.kind == FnKind.Volley || f.kind == FnKind.Rain ||
+            (f.kind == FnKind.Projectile && f.look == ShotLook.Arrow)) return SoundCue.Arrow;
+        return SoundCue.Magic;
     }
 
     static Color AttackColor(FunctionDef f)
@@ -1504,7 +1526,11 @@ public class HeroController : MonoBehaviour
         bool ok = Target != null && Vector2.Distance(pos, Target.transform.position) <= f.range + Target.radius;
         if (!ok) { HideBeam(); beamTarget = null; beamTime = 0f; return; }
 
-        if (Target != beamTarget) { beamTarget = Target; beamTime = 0f; frostT = 0f; }
+        if (Target != beamTarget)
+        {
+            GameSfx.Play(SoundCue.Magic);
+            beamTarget = Target; beamTime = 0f; frostT = 0f;
+        }
         beamTime += dt;
         float ramp = Mathf.Clamp01(beamTime / f.duration);
 
@@ -1627,6 +1653,7 @@ public class HeroController : MonoBehaviour
             if (foe != null && !foe.IsDead && Vector2.Distance(pos, foe.transform.position) <= f.range + foe.radius) near.Add(foe);
         if (near.Count == 0) return;
 
+        GameSfx.Play(SoundCue.Magic);
         if (elemental && el == Attr.Shock)
         {
             // Shock: the orbs don't fly - they burst into a lightning storm around the hero, one bolt per orb
@@ -2081,6 +2108,7 @@ public class HeroController : MonoBehaviour
 
     public void PlayBatSwing(Vector2 dir)
     {
+        GameSfx.Play(SoundCue.Swing);
         StartWeaponAnim(1, 0.16f, 120f, swingDir, 1.5f);
         swingDir = -swingDir;
     }
@@ -2112,7 +2140,11 @@ public class HeroController : MonoBehaviour
         if (!ok) { HideBeam(); drainTarget = null; drainTime = 0f; return; }
 
         drainingThisFrame = true;
-        if (Target != drainTarget) { drainTarget = Target; drainTime = 0f; }
+        if (Target != drainTarget)
+        {
+            GameSfx.Play(SoundCue.Magic);
+            drainTarget = Target; drainTime = 0f;
+        }
         drainTime += dt;
 
         if (cd <= 0f)
@@ -2153,6 +2185,7 @@ public class HeroController : MonoBehaviour
         Vector2 pos = transform.position;
         int max = f.count + Souls / 2;
         if (alive >= max) return;
+        GameSfx.Play(SoundCue.Magic);
         float dmg = f.damage * (1f + SoulDamageBonus * Souls);
         if (hands) VoidHands.Spawn(pos, Target, dmg * 1.5f, f.attrs);
         else SpiritGhost.Spawn(k, pos + Random.insideUnitCircle * 0.6f, dmg, f.speed, f.duration, f.attrs, col);
@@ -2231,7 +2264,7 @@ public class HeroController : MonoBehaviour
             if (shieldBurns && attacker != null) attacker.Ignite();      // Fire: the shield burns whoever hit it
             bubbleFlash = 0.15f;
             if (Shield <= 0f) { ShatterBubble(); shieldBurns = false; }
-            if (dmg <= 0f) return;
+            if (dmg <= 0f) { GameSfx.Play(SoundCue.Impact); return; }
         }
 
         HudView.Float(transform.position + Vector3.up * 0.9f, "-" + Mathf.RoundToInt(dmg), new Color(1f, 0.35f, 0.35f));
@@ -2242,6 +2275,7 @@ public class HeroController : MonoBehaviour
             hp = 0f;
             RoomDirector.Instance.PlayerDied();
         }
+        else GameSfx.Play(SoundCue.Hurt);
     }
 
     public void Heal(float amount)
