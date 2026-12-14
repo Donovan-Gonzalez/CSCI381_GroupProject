@@ -134,19 +134,17 @@ What we learned from playtesting, the feedback we got and what we changed becaus
 
 | Name | Part |
 |---|---|
-| Donovan Gonzalez | Seamless branching map, side rooms and chest, random dungeon generation and 4 stages, title / hero select screen, pixel art and attack effects |
-| Devaun Huff | Keybinds and keybinds menu, room rewards, healing after rooms, chest rewards |
+| Donovan Gonzalez | Seamless branching map, side rooms and chest, random dungeon generation and 4 stages, title / hero select screen, pixel art and attack effects, reward screen icons, HUD hero portrait |
+| Devaun Huff | Keybinds and keybinds menu, room rewards, healing after rooms, chest rewards, items (rings, balance items, single-use items), reward pool and balancing |
 | Daniel Liu | Sorcerer class, Hammer / Firearms / Soul Banner weapons, elements and every weapon x element special effect (Vanguard, Ember and Sorcerer weapons), Ember's Roll and Rapid Fire, Slime / Imp / Necromancer / Shield Orc enemies, Orc Warchief and Lich bosses, stage maps and doors, playtest fixes, pause menu, design doc (`DESIGN.md`) |
-| Patricio Landeta | Skeleton Swarm and Charger enemies |
-
-*(Teammates: please fix your own row so it matches what you actually did. Add any new person as a new row.)*
+| Patricio Landeta | Skeleton Swarm and Charger enemies, sound effects |
 
 ## Credits
 
 - **Pixel Crawler - Free Pack** by **Anokolisa** - characters, enemies, floors, walls, weapons, rocks and fire. Used under the pack's terms (free to use in projects; not for resale). https://www.patreon.com/Anokolisa
 - **1-Bit Pack** by **Kenney** (CC0, https://kenney.nl) - weapon icons, chest and a few small sprites.
 - **PixelFX** by **Patch** (MIT License, https://github.com/patch-gg/pixelfx) - most element and attack effects: slashes, thrusts, explosions, beams, lightning, ice, poison, shadow and holy effects, tornadoes, meteors, vines and thorns. Includes effects adapted from Hugo Duprez and Hollow Crown (both MIT). Found via pixfang.online.
-- **Pixel Art Atlas** by **Angais** (CC0, Hugging Face `Angais/pixel-art-atlas-1.4m`, found via pixfang.online) - 16x16 sprites: Slime, Imp, Minotaur (Charger), Necromancer, Shield Orc, Orc Warchief, Lich, the Arcane Barrage element icons, landmine, seed pouch and airship Rings of Vitality, Swiftness, Sharpness, Life Steal, Thorns Chestplate, Heavy Weapons, Demonic Pact, Lucky Socks, Bomb (ITEM slot), Health potion. *This dataset is AI-generated.*
+- **Pixel Art Atlas** by **Angais** (CC0, Hugging Face `Angais/pixel-art-atlas-1.4m`, found via pixfang.online) - 16x16 sprites: Slime, Imp, Minotaur (Charger), Necromancer, Shield Orc, Orc Warchief, Lich, the Arcane Barrage element icons, landmine, seed pouch and airship, and the item pictures (Rings of Vitality, Swiftness, Sharpness and Life Steal, Thorns Chestplate, Heavy Weapons, Demonic Pact, Lucky Socks, Bomb, Health Potion). *This dataset is AI-generated.*
 - **Stage maps and doors** - generated for this project with **PixelLab** (https://www.pixellab.ai), an AI pixel-art tool.
 - Some effects (shock rings, rune circles, slash arcs, the sword wave, the void rift, the fire-slash recolor, ghosts, soul wisps, beams, bullets, the revolver and particles) were drawn for this project in the same pixel style, with AI assistance (Claude).
-- *(Sounds: to be added with the sound effects.)*
+- **Sound effects** (`Assets/Resources/Sfx`) - made for this project by Patricio Landeta.

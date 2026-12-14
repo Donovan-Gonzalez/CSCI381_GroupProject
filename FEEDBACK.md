@@ -36,11 +36,11 @@ We sorted the 18 points into batches: small fixes first, then game feel, then bi
 | 10 | Add knockback | Only heavy hits knock back (Axe Swing and Spin). The boss doesn't move and Brutes move half as far. | Knockback on every hit would make melee too safe and push enemies out of the Dagger's short range. |
 | 11 | Hard to find the door | Flashing green arrows to the open door, a "DOOR UNLOCKED" message, and a mini-map. | A cheap fix for a problem every tester had. |
 | 12 | Add a defense upgrade | Not done. | Max HP rewards and healing after rooms already cover this. Another stat would make the reward list longer without changing how you play. |
-| 13 | Bigger rooms, smaller characters | The new map has bigger rooms joined by halls. The camera zoom was not changed. | *(Daniel: check whether this is right.)* |
+| 13 | Bigger rooms, smaller characters | The new map has bigger rooms joined by halls. The camera zoom was not changed. | The bigger rooms already gave players more space. Changing the zoom this late would have meant re-checking every room and every attack range. |
 | 14 | The game is too easy | Rooms get a bigger enemy budget the deeper you go and on every later stage. Each stage has its own boss, and the stage 4 Warden is stronger. The Bow nerf (#2) and enemy telegraphs (#15) also help. | Rewards add up over a run, so enemies have to get stronger too, or the second half of a run gets easy. |
 | 15 | Ranged enemies back into corners, and their shots come with no warning | Archers circle the player and slide along walls, and flash + show an aim line before shooting. Mages stay at range 9-11 and charge for about 0.9 s with a magic circle under their feet. Only a melee hit interrupts the charge. | Players should lose HP because they made a mistake, not because a shot came out of nowhere. Letting only melee interrupt the Mage gives melee an advantage the Bow doesn't have. |
 | 16 | Enemies push the player into corners | Enemies no longer push the player. They still deal contact damage. | Getting stuck in a corner by a Brute felt unfair, and it isn't something the player can play around. |
-| 17 | Faster pace | Mostly through #13 and the faster enemies; no global speed change. | *(Daniel: check.)* |
+| 17 | Faster pace | Mostly through #13 and the faster enemies; no global speed change. | A global speed-up would have changed every attack and enemy timing we had already balanced. |
 | 18 | Endless mode | Not done. The game has a clear ending instead: beat the stage 4 boss to win. | An endless mode is close to a second game. A run with 4 stages and a final boss fits the time we had and gives the game a defined ending. |
 
 ## Round 2: our own playtesting while building (Dec 2 - Dec 10)
@@ -65,13 +65,13 @@ After the playtest we added a lot of content quickly, and we played each part ri
 | Feedback | What we changed | Status |
 |---|---|---|
 | Side rooms are easier than main rooms, but give rewards too | Side rooms are harder now, and their drops are better (PR #15). | Done |
-| Stages feel short | *(to fill in)* | |
-| The bomb can only be used once | *(to fill in)* | |
-| Loot from the boss room is lost when the next stage starts | Fixed so it carries over. | Done (devaun) *(please check)* |
-| Enemies die too fast later in the run | Enemy HP goes up 20% per stage. | In progress |
-| Switching weapon or element in the middle of an attack breaks the attack | The switch waits until the current attack finishes. | In progress |
-| Hard to see which element is active when not attacking | Optional glow on the weapon in the element's color. | Optional |
-| Lifesteal heals too little | Raised. | Done (devaun) *(please check)* |
+| Stages feel short | Not changed. With 4 stages and a boss on each, a full run already has a clear arc. | Kept |
+| The bomb can only be used once | Kept on purpose: the bomb is a single-use item, a strong one-time panic button. | Kept |
+| Loot from the boss room is lost when the next stage starts | The next stage still starts right after the boss. The team decided not to add a portal this late in the project. | Kept |
+| Enemies die too fast later in the run | Not done (see below). | Not done |
+| Switching weapon or element in the middle of an attack breaks the attack | Not done (see below). | Not done |
+| Hard to see which element is active when not attacking | Not done. The HUD already shows the equipped element. | Not done |
+| Lifesteal heals too little | Kept the current value: the rest of the team tested it and found it balanced. | Kept |
 
 ## Feedback we did not act on, and why
 
@@ -79,6 +79,7 @@ After the playtest we added a lot of content quickly, and we played each part ri
 - **Defense upgrade (#12):** max HP rewards and healing already cover it.
 - **Endless mode (#18):** too much work for the time we had. We chose a defined ending (4 stages and a final boss).
 - **A Wind (knockback) element:** replaced by Black Hole, since heavy weapons already knock back.
+- **Per-stage enemy HP scaling, and switching only after an attack finishes (round 3):** this feedback came on Dec 11, close to our feature freeze. Both changes touch every enemy or every weapon, and we did not have time to re-balance and re-test the whole game after them, so we chose a stable build.
 - **Weapons usable by every class:** we kept weapons tied to their class so every class plays differently. Elements are what everyone shares.
 
 ## Our process: what we would do differently
