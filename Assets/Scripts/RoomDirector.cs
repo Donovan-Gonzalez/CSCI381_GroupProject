@@ -1002,6 +1002,7 @@ public class RoomDirector : MonoBehaviour
     {
         Remaining--;
         if (Remaining > 0) return;
+        GameSfx.Play(SoundCue.RoomClear);
 
         if (RoomIndex == Rooms.Length - 1)
         {
@@ -1053,6 +1054,7 @@ public class RoomDirector : MonoBehaviour
         afterReward = after;
         rewardOpenedAt = Time.unscaledTime;
         SetState(options.Count > 0 ? GState.Reward : after);
+        if (options.Count > 0) GameSfx.Play(SoundCue.Reward);
     }
 
     // one reward (chest / boss): Heal is given quietly; anything else opens the reward screen to tell the player.
@@ -1269,5 +1271,6 @@ public class RoomDirector : MonoBehaviour
     public void PlayerDied()
     {
         SetState(GState.Lose);
+        GameSfx.Play(SoundCue.GameOver);
     }
 }

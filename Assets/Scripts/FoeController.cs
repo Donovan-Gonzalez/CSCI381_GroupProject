@@ -471,12 +471,12 @@ public class FoeController : MonoBehaviour
             {
                 case FoeType.Brute:
                     vel = dir * speed;
-                    TryContact(pos, dist, 12f, 0.8f);
+                    TryContact(pos, dist, 12f, 0.8f, SoundCue.BruteBash);
                     break;
 
                 case FoeType.SkeletonSwarm:
                     vel = dir * speed;
-                    TryContact(pos, dist, 5f, 0.8f);
+                    TryContact(pos, dist, 5f, 0.8f, SoundCue.SkeletonSwipe);
                     break;
 
                 case FoeType.Charger:
@@ -486,7 +486,8 @@ public class FoeController : MonoBehaviour
                 case FoeType.Slime:
                 case FoeType.SlimeMini:
                     vel = UpdateHop(dir, dt);
-                    TryContact(pos, dist, type == FoeType.Slime ? 8f : 4f, 0.8f);
+                    if (type == FoeType.Slime) TryContact(pos, dist, 8f, 0.8f, SoundCue.SlimeBump);
+                    else TryContact(pos, dist, 4f, 0.8f, SoundCue.MiniSlimeBump);
                     break;
 
                 case FoeType.Imp:
@@ -508,7 +509,7 @@ public class FoeController : MonoBehaviour
                         float step = ShieldTurn * dt;
                         shieldFacing = (Vector2)(Quaternion.Euler(0f, 0f, Mathf.Clamp(turn, -step, step)) * shieldFacing);
                         vel = dir * speed;
-                        TryContact(pos, dist, 12f, 0.9f);
+                        TryContact(pos, dist, 12f, 0.9f, SoundCue.ShieldOrcBash);
                         break;
                     }
 
@@ -529,6 +530,7 @@ public class FoeController : MonoBehaviour
                             {
                                 windingUp = false;
                                 aimLine.enabled = false;
+                                GameSfx.Play(SoundCue.ArcherShot);
                                 BoltProjectile.Create(pos + lockedAim * (radius + 0.2f), lockedAim, 7f, 8f, null, 0.12f, false, new Color(0.5f, 0.9f, 0.5f), 0, 0f, ShotLook.Arrow).SetSource(this);
                                 shootT = 1.7f;
                                 if (Random.value < 0.4f) strafeDir = -strafeDir;
@@ -568,6 +570,7 @@ public class FoeController : MonoBehaviour
                         {
                             windingUp = false;
                             castRing.enabled = false;
+                            GameSfx.Play(SoundCue.MageOrb);
                             // near-perfect accuracy: lead the target
                             float orbSpeed = 8f;
                             Vector2 predicted = hpos + hero.Velocity * (dist / orbSpeed);
@@ -644,6 +647,7 @@ public class FoeController : MonoBehaviour
             aimLine.enabled = false;
             chargeT = ChargeDuration;
             contactCd = 0f;
+            GameSfx.Play(SoundCue.ChargerRush);
         }
 
         if (chargeT > 0f)
@@ -660,12 +664,13 @@ public class FoeController : MonoBehaviour
             windingUp = true;
             windupT = ChargeWindup;
             lockedAim = dir;
+            GameSfx.Play(SoundCue.Charge);
             aimLine.enabled = true;
             DrawAimLine(ChargeSpeed * ChargeDuration, 0f);
             return Vector2.zero;
         }
 
-        TryContact(pos, dist, 9f, 0.8f);
+        TryContact(pos, dist, 9f, 0.8f, SoundCue.ChargerGore);
         return dir * speed;
     }
 
@@ -708,6 +713,7 @@ public class FoeController : MonoBehaviour
             if (windupT <= 0f)
             {
                 windingUp = false;
+                GameSfx.Play(SoundCue.ImpFireball);
                 BoltProjectile.Create(pos + dir * (radius + 0.2f), dir, 7.5f, 8f, null, 0.16f, false,
                                       new Color(1f, 0.55f, 0.2f), 0, 0f, ShotLook.Orb).SetSource(this);
                 shootT = ImpShotCd;
@@ -796,6 +802,7 @@ public class FoeController : MonoBehaviour
             }
             else
             {
+                GameSfx.Play(SoundCue.NecroBolt);
                 BoltProjectile.Spawn(pos + dir * (radius + 0.2f), dir, 5.5f, 6f, null, 0.16f, false, new Color(0.45f, 1f, 0.6f), 0, 0f).SetSource(this);
                 shootT = NecroBoltCd;
             }
@@ -806,6 +813,7 @@ public class FoeController : MonoBehaviour
     void Summon(Vector2 pos, Vector2 dir)
     {
         if (RoomDirector.Instance == null) return;
+        GameSfx.Play(SoundCue.NecroSummon);
         Vector2 side = new Vector2(-dir.y, dir.x);
         for (int i = 0; i < NecroPerCast; i++)
         {
@@ -839,6 +847,7 @@ public class FoeController : MonoBehaviour
                 windingUp = false;
                 if (heldBomb != null) heldBomb.enabled = false;
                 Vector2 from = pos + Vector2.up * (radius + 0.55f);
+                GameSfx.Play(SoundCue.GoblinThrow);
                 GoblinBomb.Spawn(from, hpos, GoblinBombFlight, GoblinBombFuse, GoblinBombRadius, GoblinBombDmg, this);
                 shootT = GoblinThrowCd;
                 if (Random.value < 0.4f) strafeDir = -strafeDir;
@@ -852,7 +861,12 @@ public class FoeController : MonoBehaviour
         else v = side * speed * 0.6f;
 
         shootT -= dt;
-        if (shootT <= 0f && dist < GoblinRange) { windingUp = true; windupT = GoblinWindup; }
+        if (shootT <= 0f && dist < GoblinRange)
+        {
+            windingUp = true;
+            windupT = GoblinWindup;
+            GameSfx.Play(SoundCue.GoblinFuse);
+        }
         return v;
     }
 
@@ -886,6 +900,7 @@ public class FoeController : MonoBehaviour
             if (Vector2.Dot(lockedAim, collision.GetContact(i).normal) >= -0.05f) continue;
             CancelWindup();
             Stun(WallStun);
+            GameSfx.Play(SoundCue.ChargerWall);
             rb.linearVelocity = Vector2.zero;
             return;
         }
@@ -1352,10 +1367,11 @@ public class FoeController : MonoBehaviour
         sharingDamage = false;
     }
 
-    void TryContact(Vector2 pos, float dist, float dmg, float cooldown)
+    void TryContact(Vector2 pos, float dist, float dmg, float cooldown, SoundCue? cue = null)
     {
         if (contactCd <= 0f && dist < radius + 0.55f)
         {
+            if (cue.HasValue) GameSfx.Play(cue.Value);
             MeleeHit(dmg, pos);
             contactCd = cooldown;
         }
@@ -1451,7 +1467,7 @@ public class FoeController : MonoBehaviour
         if (type == FoeType.Lich) return UpdateLich(pos, hpos, dir, dist, dt);
         bool chief = type == FoeType.Warchief;
         float walk = speed * (chief ? 1f + 0.15f * phase : 1f + 0.3f * phase);
-        TryContact(pos, dist, chief ? 16f : 18f, 1f);
+        TryContact(pos, dist, chief ? 16f : 18f, 1f, chief ? SoundCue.WarchiefSwipe : SoundCue.WardenSwipe);
         if (gapT > 0f) { gapT -= dt; return dir * walk * 0.5f; }
 
         if (phaseRingPending) { phaseRingPending = false; ringCount = 12; StartMove(BossMove.Ring, PhaseRingWindup); return Vector2.zero; }
@@ -1493,7 +1509,11 @@ public class FoeController : MonoBehaviour
         bossMove = m;
         moveT = moveTotal = windup;
         windingUp = true;
-        if (m == BossMove.Ring) bossRing.enabled = true;
+        if (m == BossMove.Ring)
+        {
+            bossRing.enabled = true;
+            GameSfx.Play(SoundCue.WardenGather);
+        }
     }
 
     Vector2 UpdateBossMove(Vector2 pos, Vector2 dir, float dist, float dt)
@@ -1505,7 +1525,12 @@ public class FoeController : MonoBehaviour
                 moveT -= dt;
                 bossRing.transform.localScale = Vector3.one * radius * (3.4f - 1.4f * p);
                 bossRing.color = new Color(0.95f, 0.92f, 0.85f, 0.25f + 0.45f * p);
-                if (moveT <= 0f) { Ring(ringCount); EndMove(); }
+                if (moveT <= 0f)
+                {
+                    GameSfx.Play(SoundCue.WardenRing);
+                    Ring(ringCount);
+                    EndMove();
+                }
                 return dir * speed * 0.2f;                                  // nearly stops while it gathers the bones
 
             case BossMove.Charge:
@@ -1518,6 +1543,7 @@ public class FoeController : MonoBehaviour
                     aimLine.enabled = false;
                     chargeT = WcChargeTime;
                     contactCd = 0f;
+                    GameSfx.Play(SoundCue.WarchiefRush);
                 }
                 TryContact(pos, dist, WcChargeDmg, 0.8f);
                 chargeT -= dt;
@@ -1621,6 +1647,7 @@ public class FoeController : MonoBehaviour
     {
         airborne = false;
         bodyCol.isTrigger = false;
+        GameSfx.Play(SoundCue.WarchiefSlam);
         ExtraFx.Play("slam", slamTo, Vector2.one * WcSlamRadius * 2f, 0f, 19, false);
         if (hero != null && Vector2.Distance(hero.transform.position, slamTo) < WcSlamRadius + 0.3f) MeleeHit(WcSlamDmg, slamTo);
         if (phase >= 2) Ring(WcShards, slamTo, RockColor);
@@ -1629,6 +1656,7 @@ public class FoeController : MonoBehaviour
 
     void StartCry(Vector2 pos)
     {
+        GameSfx.Play(SoundCue.WarchiefCry);
         ExtraFx.Play("rage", pos, Vector2.one * radius * 2.5f, 0f, 19, false);
         HudView.Float(transform.position + Vector3.up * (radius + 1.2f), "WAR CRY!", new Color(1f, 0.6f, 0.3f));
         StartMove(BossMove.Cry, WcCryWindup);
@@ -1675,7 +1703,7 @@ public class FoeController : MonoBehaviour
     Vector2 UpdateLich(Vector2 pos, Vector2 hpos, Vector2 dir, float dist, float dt)
     {
         float walk = speed * (phase == 2 ? 1.3f : 1f);
-        TryContact(pos, dist, LichContactDmg, 1f);
+        TryContact(pos, dist, LichContactDmg, 1f, SoundCue.LichTouch);
         if (gapT > 0f) { gapT -= dt; return Drift(dir, dist) * walk * 0.5f; }
 
         if (phaseRingPending) { phaseRingPending = false; PhaseBolts(pos); return Vector2.zero; }
@@ -1732,6 +1760,7 @@ public class FoeController : MonoBehaviour
 
     void CastSpikes()
     {
+        GameSfx.Play(SoundCue.LichSpikes);
         Vector2 pos = transform.position;
         foreach (Vector2 d in spikeDirs)
             LichSpikes.Run(pos + d * radius, d, LichSpikeLen, LichSpikeWidth, LichSpikeDmg, this);
@@ -1742,6 +1771,7 @@ public class FoeController : MonoBehaviour
     void RaiseDead()
     {
         if (RoomDirector.Instance == null) return;
+        GameSfx.Play(SoundCue.LichRaise);
         Vector2 pos = transform.position;
         float off = Random.value * 360f;
         for (int i = 0; i < LichRaiseCount && AliveAdds() < LichMaxSkeletons; i++)
@@ -1757,6 +1787,7 @@ public class FoeController : MonoBehaviour
     // phase 3: red circles around the hero, then shadow spikes burst out of each
     void StartGraves()
     {
+        GameSfx.Play(SoundCue.LichGraveWarning);
         if (hero != null)
         {
             Vector2 h = hero.transform.position;
@@ -1771,6 +1802,7 @@ public class FoeController : MonoBehaviour
     // entering a new phase: a burst of shadow bolts all around
     void PhaseBolts(Vector2 pos)
     {
+        GameSfx.Play(SoundCue.LichPhaseBolts);
         float off = Random.Range(0f, 360f);
         for (int i = 0; i < LichPhaseBolts; i++)
         {
@@ -1794,6 +1826,7 @@ public class FoeController : MonoBehaviour
             stunT = WcWallStun;
             frozenLook = false;
             rb.linearVelocity = Vector2.zero;
+            GameSfx.Play(SoundCue.WarchiefWall);
             HudView.Float(transform.position + Vector3.up * (radius + 0.9f), "STUNNED!", new Color(1f, 0.85f, 0.2f));
             return;
         }
@@ -1896,6 +1929,7 @@ public class FoeController : MonoBehaviour
 
         ShareLinkedDamage(final);
         if (ApplyDamage(final)) return;
+        if (final > 0f) GameSfx.Play(SoundCue.Impact);
         if (type == FoeType.Imp) ImpReact(attrs);
     }
 
@@ -1908,6 +1942,7 @@ public class FoeController : MonoBehaviour
         if (hp <= 0f)
         {
             dead = true;
+            GameSfx.Play(SoundCue.Defeat);
             if (hero != null) hero.OnFoeKilled(this);       // Soul Banner: souls + ice thralls
             PassCurse();
             PassLink();
@@ -2000,6 +2035,7 @@ public class LichGrave : MonoBehaviour
         t += Time.deltaTime;
         if (mark != null) mark.color = new Color(1f, 0.25f, 0.3f, 0.2f + 0.3f * Mathf.Abs(Mathf.Sin(t * 12f)));
         if (t < warn) return;
+        GameSfx.Play(SoundCue.LichGraveBurst);
         Vector2 p = transform.position;
         SpriteRenderer sr = ExtraFx.Play("icespk", p, Vector2.one * 0.95f, 0f, 14, false);
         if (sr != null) sr.color = FoeController.ShadowColor;

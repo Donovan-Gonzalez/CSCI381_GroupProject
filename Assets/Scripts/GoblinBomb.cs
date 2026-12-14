@@ -57,6 +57,7 @@ public class GoblinBomb : MonoBehaviour
         if (t < flight + fuse) return;
 
         // boom
+        GameSfx.Play(SoundCue.GoblinExplosion);
         if (ExtraFx.Play("boom", to, Vector2.one * radius * 1.6f, 0f, 18, false) == null) PixelFx.Embers(to, 12, radius);
         HeroController h = RoomDirector.Instance != null ? RoomDirector.Instance.Hero : null;
         if (h != null && Vector2.Distance(h.transform.position, to) < radius)

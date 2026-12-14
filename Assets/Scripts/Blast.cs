@@ -112,6 +112,7 @@ public class Blast : MonoBehaviour
 
         if (t < delay) return;
 
+        GameSfx.Play(SoundCue.Blast);
         Vector2 pos = transform.position;
         HitAll(pos);
         if (magic != null && hasElem && FinisherBurst(pos)) { Destroy(gameObject); return; }
